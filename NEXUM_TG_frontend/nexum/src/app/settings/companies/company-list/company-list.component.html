@@ -1,0 +1,327 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-blue-100 rounded-xl">
+        <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Configuración de Empresas</h2>
+        <p class="text-xs text-slate-500">Gestiona las empresas del sistema multi-tenant</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <button (click)="openCreate()"
+              class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 transition-colors shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Nueva Empresa
+      </button>
+    </div>
+  </div>
+
+  <!-- Buscador -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+    <div class="flex items-center gap-3">
+      <div class="flex-1">
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value)"
+               placeholder="Buscar por nombre, RUC, teléfono o email..."
+               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+    </div>
+  </div>
+
+  <!-- Estado cargando -->
+  @if (isLoading()) {
+    <div class="flex items-center justify-center py-20">
+      <div class="flex flex-col items-center gap-3 text-slate-500">
+        <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span class="text-sm">Cargando empresas...</span>
+      </div>
+    </div>
+  }
+
+  <!-- Estado error -->
+  @if (hasError() && !isLoading()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>No se pudo conectar con el servidor.</span>
+      <button (click)="loadCompanies()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Tabla -->
+  @if (!isLoading()) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Empresa</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">RUC</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Contacto</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Dirección</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Estado</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Creada</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            @for (company of pagedCompanies; track company.id) {
+              <tr class="hover:bg-slate-50/50 transition-colors">
+                <td class="px-5 py-4">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 bg-gradient-to-br from-blue-100 to-blue-200 rounded-lg flex items-center justify-center flex-shrink-0">
+                      <span class="text-sm font-bold text-blue-600">{{ company.name.charAt(0).toUpperCase() }}</span>
+                    </div>
+                    <div>
+                      <div class="text-sm font-medium text-slate-900">{{ company.name }}</div>
+                      <div class="text-xs text-slate-500">ID: {{ company.id }}</div>
+                    </div>
+                  </div>
+                </td>
+                <td class="px-5 py-4">
+                  @if (company.tax_id) {
+                    <span class="text-sm font-mono text-slate-700">{{ company.tax_id }}</span>
+                  } @else {
+                    <span class="text-sm text-slate-400">No registrado</span>
+                  }
+                </td>
+                <td class="px-5 py-4">
+                  <div class="space-y-1">
+                    @if (company.phone) {
+                      <div class="text-sm text-slate-600">{{ company.phone }}</div>
+                    }
+                    @if (company.email) {
+                      <div class="text-xs text-slate-500 truncate max-w-[150px]">{{ company.email }}</div>
+                    }
+                    @if (!company.phone && !company.email) {
+                      <span class="text-sm text-slate-400">Sin contacto</span>
+                    }
+                  </div>
+                </td>
+                <td class="px-5 py-4">
+                  @if (company.address) {
+                    <span class="text-sm text-slate-600 truncate max-w-[200px] block" :title="company.address">{{ company.address }}</span>
+                  } @else {
+                    <span class="text-sm text-slate-400">Sin dirección</span>
+                  }
+                </td>
+                <td class="px-5 py-4">
+                  @if (company.is_active) {
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                      Activa
+                    </span>
+                  } @else {
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                      Inactiva
+                    </span>
+                  }
+                </td>
+                <td class="px-5 py-4">
+                  <span class="text-sm text-slate-600">{{ formatDate(company.created_at) }}</span>
+                </td>
+                <td class="px-5 py-4">
+                  <div class="flex items-center justify-center gap-2">
+                    <button (click)="openEdit(company)"
+                            class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="Editar empresa">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                      </svg>
+                    </button>
+                    <button (click)="deleteCompany(company)"
+                            class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Eliminar empresa">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Paginación -->
+    @if (paginationConfig.totalPages > 1) {
+      <div class="mt-4">
+        <app-pagination [config]="paginationConfig" (pageChange)="onPageChange($event)"></app-pagination>
+      </div>
+    }
+
+    <!-- Estado vacío -->
+    @if (filteredCompanies.length === 0 && !isLoading()) {
+      <div class="text-center py-20 bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 mt-6">
+        <div class="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+          <svg class="w-8 h-8 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+          </svg>
+        </div>
+        <h3 class="text-lg font-medium text-slate-700 mb-2">No se encontraron empresas</h3>
+        <p class="text-sm text-slate-500 mb-4">
+          @if (searchTerm()) {
+            No hay resultados para "{{ searchTerm() }}"
+          } @else {
+            No hay empresas registradas
+          }
+        </p>
+        @if (!searchTerm()) {
+          <button (click)="openCreate()"
+                  class="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 transition-colors">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+            </svg>
+            Crear Primera Empresa
+          </button>
+        }
+      </div>
+    }
+  }
+
+  <!-- Modal Crear -->
+  @if (isCreateOpen()) {
+    <app-modal [isOpen]="isCreateOpen()" (close)="closeCreate()" [hideActions]="true">
+      <div class="p-6">
+        <h3 class="text-lg font-semibold text-slate-800 mb-4">Crear Nueva Empresa</h3>
+        <form class="space-y-4" (ngSubmit)="createCompany()">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Nombre *</label>
+            <input type="text"
+                   [(ngModel)]="formData().name"
+                   name="name"
+                   required
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">RUC</label>
+            <input type="text"
+                   [(ngModel)]="formData().tax_id"
+                   name="tax_id"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Dirección</label>
+            <input type="text"
+                   [(ngModel)]="formData().address"
+                   name="address"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Teléfono</label>
+            <input type="text"
+                   [(ngModel)]="formData().phone"
+                   name="phone"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
+            <input type="email"
+                   [(ngModel)]="formData().email"
+                   name="email"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div class="flex gap-3 pt-4">
+            <button type="button"
+                    (click)="closeCreate()"
+                    class="flex-1 px-4 py-2 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+              Cancelar
+            </button>
+            <button type="submit"
+                    class="flex-1 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors">
+              Crear Empresa
+            </button>
+          </div>
+        </form>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal Editar -->
+  @if (isEditOpen()) {
+    <app-modal [isOpen]="isEditOpen()" (close)="closeEdit()" [hideActions]="true">
+      <div class="p-6">
+        <h3 class="text-lg font-semibold text-slate-800 mb-4">Editar Empresa</h3>
+        <form class="space-y-4" (ngSubmit)="updateCompany()">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Nombre *</label>
+            <input type="text"
+                   [(ngModel)]="formData().name"
+                   name="name"
+                   required
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">RUC</label>
+            <input type="text"
+                   [(ngModel)]="formData().tax_id"
+                   name="tax_id"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Dirección</label>
+            <input type="text"
+                   [(ngModel)]="formData().address"
+                   name="address"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Teléfono</label>
+            <input type="text"
+                   [(ngModel)]="formData().phone"
+                   name="phone"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
+            <input type="email"
+                   [(ngModel)]="formData().email"
+                   name="email"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"/>
+          </div>
+          <div class="flex gap-3 pt-4">
+            <button type="button"
+                    (click)="closeEdit()"
+                    class="flex-1 px-4 py-2 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+              Cancelar
+            </button>
+            <button type="submit"
+                    class="flex-1 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors">
+              Actualizar Empresa
+            </button>
+          </div>
+        </form>
+      </div>
+    </app-modal>
+  }
+</div>

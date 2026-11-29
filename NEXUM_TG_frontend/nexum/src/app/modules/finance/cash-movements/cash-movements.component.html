@@ -1,0 +1,640 @@
+<div class="p-6 space-y-5">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">{{ pageTitle }}</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Comprobantes de {{ isIncome ? 'ingresos' : 'egresos' }} de caja</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button (click)="openModal()" class="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+        Nuevo Comprobante de {{ isIncome ? 'ingreso' : 'egreso' }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Edición de un comprobante -->
+  <app-modal [isOpen]="!!editingMovement()" [title]="'Editar ' + (isIncome ? 'Ingreso' : 'Egreso') + ' · ' + (editingMovement()?.movementNumber || '')"
+             [confirmText]="saving() ? 'Guardando...' : 'Guardar'"
+             (closeEvent)="editingMovement.set(null)" (confirmEvent)="saveEdit()">
+    @if (editingMovement(); as m) {
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo de comprobante</label>
+          @if (isLinkedMovement(m)) {
+            <input [value]="documentTypeLabel(m.documentType)" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
+          } @else {
+            <select [(ngModel)]="editForm.documentType" name="editDocumentType"
+                    class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              @for (t of editDocumentTypes(); track t.value) {
+                <option [value]="t.value">{{ t.label }}</option>
+              }
+            </select>
+          }
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha *</label>
+          <input type="date" [(ngModel)]="editForm.movementDate" name="editMovementDate"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Monto *</label>
+          <input type="number" step="0.01" min="0.01" [(ngModel)]="editForm.amount" name="editAmount"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isIncome ? 'Cliente/Entidad' : 'Proveedor' }}</label>
+          <input [(ngModel)]="editForm.counterpartyName" name="editCounterpartyName" [readOnly]="isLinkedMovement(m)"
+                 [class.bg-slate-50]="isLinkedMovement(m)"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        @if (isEditDocument) {
+          @if (!isEditOther || isUsdRegister()) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tasa{{ isUsdRegister() ? ' *' : '' }}</label>
+            <input type="number" step="0.0001" min="0" [(ngModel)]="editForm.exchangeRate" name="editExchangeRate" [readOnly]="!isUsdRegister()"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          }
+          @if (isEditOther) {
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Elaborado por *</label>
+              <input [(ngModel)]="editForm.performedBy" name="editPerformedBy"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          }
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isEditReceipt ? 'Nro. de recibo' : 'Nro. de documento' }}</label>
+            <input [value]="editForm.receiptNumber || 'Se asignará al guardar'" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm font-mono" />
+          </div>
+          @if (isEditReceipt) {
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Entregado por *</label>
+              <input [(ngModel)]="editForm.deliveredBy" name="editDeliveredBy"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          }
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha de emisión *</label>
+            <input type="date" [(ngModel)]="editForm.issueDate" name="editIssueDate"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          @if (isEditReceipt) {
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Recibido por *</label>
+              <input [(ngModel)]="editForm.receivedBy" name="editReceivedBy"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          }
+          @if (!isEditReceivableSettlement) {
+          <div class="relative">
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de contrapartida</label>
+            <input [(ngModel)]="editCounterpartQuery" name="editCounterpartQuery" (focus)="editCounterpartDrop.set(true)" (blur)="onCounterpartBlur('edit')"
+                   placeholder="Filtrar cuenta" autocomplete="off"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            @if (editCounterpartDrop()) {
+              <div class="mt-1 w-full max-h-56 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                @for (a of counterpartOptions(editCounterpartQuery); track a.code) {
+                  <button type="button" (mousedown)="selectCounterpart(editForm, a.code, 'edit')"
+                          class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                    {{ a.code }} - {{ a.name }}
+                  </button>
+                } @empty {
+                  <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin resultados</div>
+                }
+              </div>
+            }
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Subcuenta</label>
+            <select [(ngModel)]="editForm.counterpartSubaccount" name="editCounterpartSubaccount"
+                    [disabled]="!counterpartSubOptions(editForm.counterpartAccount).length"
+                    class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60">
+              <option value="">
+                {{ !editForm.counterpartAccount ? 'Seleccione la cuenta' : counterpartSubOptions(editForm.counterpartAccount).length ? 'Seleccionar subcuenta' : 'La cuenta no tiene subcuentas' }}
+              </option>
+              @for (s of counterpartSubOptions(editForm.counterpartAccount); track s.value) {
+                <option [value]="s.value">{{ s.label }}</option>
+              }
+            </select>
+          </div>
+          }
+        } @else {
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Concepto</label>
+          @if (isIncome) {
+            <select [(ngModel)]="editForm.concept" name="editConcept"
+                    class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="">Sin concepto</option>
+              @for (c of incomeConcepts(); track c.code) {
+                <option [value]="c.code">{{ c.code }} — {{ c.name }}</option>
+              }
+            </select>
+          } @else {
+            <input [(ngModel)]="editForm.concept" name="editConcept"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          }
+        </div>
+        }
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isEditDocument ? 'Comentario' : 'Descripción' }} *</label>
+          <input [(ngModel)]="editForm.description" name="editDescription"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        @if (isLinkedMovement(m)) {
+          <p class="sm:col-span-2 text-xs text-slate-500 dark:text-slate-400">
+            @if (m.paymentId) {
+              Al cambiar el monto o la fecha se ajustan el pago, la cuenta por cobrar/pagar que liquidó y su comprobante contable.
+            } @else {
+              Al cambiar el monto o la fecha se ajusta también el ingreso que generó en Banco.
+            }
+          </p>
+        }
+        @if (isEditReceipt || isEditOther) {
+          <p class="sm:col-span-2 text-xs text-slate-500 dark:text-slate-400">
+            Si cambian los datos contables se regenera el comprobante (débito a la cuenta de la caja, crédito a la contrapartida).
+          </p>
+        }
+      </div>
+    }
+  </app-modal>
+
+  @if (toast()) {
+    <div class="fixed bottom-4 right-4 z-50">
+      <div [class]="toast()!.type === 'success' ? 'bg-green-500' : 'bg-red-500'" class="text-white px-4 py-3 rounded-lg shadow-lg text-sm flex items-center gap-2">
+        <span>{{ toast()!.message }}</span>
+      </div>
+    </div>
+  }
+
+  <!-- Modal nuevo comprobante -->
+  @if (isModalOpen()) {
+    <app-modal [isOpen]="isModalOpen()" [title]="'Nuevo ' + (isIncome ? 'Ingreso' : 'Egreso')"
+               [confirmText]="saving() ? 'Guardando...' : 'Registrar'" (closeEvent)="closeModal()" (confirmEvent)="submit()">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <!-- Tipo de comprobante -->
+      <div class="sm:col-span-2">
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo de comprobante *</label>
+        <select [(ngModel)]="form.documentType" (ngModelChange)="onDocumentTypeChange()" name="documentType"
+                class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="">Seleccionar tipo de comprobante</option>
+          @for (t of documentTypes; track t.value) {
+            <option [value]="t.value">{{ t.label }}</option>
+          }
+        </select>
+      </div>
+
+      <!-- Caja (equivalente a la cuenta bancaria) -->
+      <div class="relative sm:col-span-2">
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isTransfer ? 'Fondo origen' : 'Caja' }} *</label>
+        <input [(ngModel)]="registerQuery" name="registerQuery"
+               (focus)="registerDrop.set(true)" (blur)="onRegisterBlur()"
+               placeholder="Filtrar caja" autocomplete="off"
+               class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        @if (registerDrop()) {
+          <div class="mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+            @for (cr of filteredRegisters(registerQuery); track cr.id) {
+              <button type="button" (mousedown)="selectRegister(cr)"
+                      class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                {{ registerLabel(cr) }}
+                @if (cr.status !== 'open') { <span class="text-xs text-amber-600 dark:text-amber-400">· Cerrada</span> }
+              </button>
+            } @empty {
+              <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin resultados</div>
+            }
+          </div>
+        }
+        @if (selectedRegister(); as cr) {
+          <p class="text-xs mt-1" [class]="cr.status === 'open' ? 'text-slate-500 dark:text-slate-400' : 'text-amber-600 dark:text-amber-400'">
+            Saldo: {{ formatCurrency(cr.currentBalance) }} · {{ cr.status === 'open' ? 'Abierta' : 'Cerrada (ábrala en Caja para registrar)' }}
+          </p>
+        }
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha *</label>
+        <input type="date" [(ngModel)]="form.movementDate" name="movementDate" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ hasDocumentFields ? 'Importe' : 'Monto' }} *</label>
+        <input type="number" step="0.01" [(ngModel)]="form.amount" name="amount" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <!-- Transferencia entre fondos: el otro fondo y los datos del comprobante -->
+      @if (isTransfer) {
+        <div class="sm:col-span-2">
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fondo destino *</label>
+          <select [(ngModel)]="transferRegisterId" name="transferRegisterId"
+                  class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="">{{ transferRegisters().length ? 'Seleccionar fondo' : 'No hay otro fondo abierto en la misma moneda' }}</option>
+            @for (r of transferRegisters(); track r.id) {
+              <option [value]="r.id">{{ registerLabel(r) }}</option>
+            }
+          </select>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Solo se transfieren fondos de la misma moneda; el asiento debita la cuenta del fondo destino y acredita la del origen.</p>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nro. de documento</label>
+          <input value="Automático al guardar" readonly
+                 class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 text-sm italic" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha de emisión *</label>
+          <input type="date" [(ngModel)]="form.issueDate" name="issueDate"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+      }
+      <!-- Tercero: ocupa el ancho completo; el selector de tipo va en su propia fila -->
+      @if (!isTransfer) {
+      <div class="relative sm:col-span-2 min-w-0">
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ partyLabel() }}{{ isSettlement || hasDocumentFields ? ' *' : '' }}</label>
+        @if (hasDocumentFields) {
+          <div class="grid mb-2 w-full rounded-lg border border-slate-300 dark:border-slate-600 overflow-hidden divide-x divide-slate-300 dark:divide-slate-600"
+               [style.grid-template-columns]="'repeat(' + thirdPartyOptions().length + ', minmax(0, 1fr))'">
+            @for (opt of thirdPartyOptions(); track opt.value) {
+              <button type="button" (click)="setThirdPartyType(opt.value)"
+                      [class]="(thirdPartyType === opt.value ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-600') + ' w-full min-w-0 truncate px-2 py-1.5 text-xs font-medium transition-colors'">
+                {{ opt.label }}
+              </button>
+            }
+          </div>
+        }
+        <input [ngModel]="form.counterpartyName" (ngModelChange)="onPartyInput($event)" name="counterpartyName"
+               (focus)="partyDrop.set(true)" (blur)="onPartyBlur()" autocomplete="off"
+               [placeholder]="partyCreateKind() === 'supplier' ? 'Filtrar o crear proveedor' : partyCreateKind() === 'customer' ? 'Filtrar o crear cliente/entidad' : 'Filtrar trabajador'"
+               class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        @if (partyDrop()) {
+          <div class="mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+            @for (p of filteredParties(form.counterpartyName); track p.id) {
+              <button type="button" (mousedown)="selectParty(p)"
+                      class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                {{ partyName(p) }}
+                @if (p.taxId || p.nit || p.code) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ p.taxId || p.nit || p.code }}</span> }
+              </button>
+            }
+            @if (canCreateParty() && form.counterpartyName.trim() && !partyExists(form.counterpartyName)) {
+              <button type="button" (mousedown)="createPartyInline()"
+                      class="w-full text-left px-3 py-2 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors font-medium">
+                + Crear "{{ form.counterpartyName.trim() }}"
+              </button>
+            }
+            @if (!filteredParties(form.counterpartyName).length && !form.counterpartyName.trim()) {
+              <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">{{ partyCreateKind() === 'supplier' ? 'Sin proveedores registrados' : partyCreateKind() === 'customer' ? 'Sin clientes registrados' : 'Sin trabajadores registrados' }}</div>
+            }
+          </div>
+        }
+      </div>
+      }
+      <!-- Obligación a liquidar (como en Banco) -->
+      @if (isSettlement) {
+        <div class="sm:col-span-2 min-w-0">
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Obligación de {{ isIncome ? 'cobro' : 'pago' }} a liquidar *
+          </label>
+          <div class="flex items-stretch gap-2">
+            <div class="flex-1 min-w-0 flex items-center gap-2 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/40 text-sm">
+              @if (selectedObligation; as o) {
+                <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ obligationNumber(o) }}</span>
+                @if (o.invoiceNumber || o.purchaseNumber) {
+                  <span class="text-slate-500 dark:text-slate-400 truncate">· Fact. {{ o.invoiceNumber || o.purchaseNumber }}</span>
+                }
+                <span class="ml-auto font-semibold whitespace-nowrap" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(o.balanceAmount) }}</span>
+                <button type="button" (click)="clearSelectedObligation()" title="Quitar obligación"
+                        class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              } @else {
+                <span class="text-slate-400 dark:text-slate-500 truncate">
+                  {{ loadingObligations() ? 'Cargando obligaciones...' : 'Ninguna obligación seleccionada' }}
+                </span>
+              }
+            </div>
+            <button type="button" (click)="openObligationsModal()" [title]="'Buscar obligaciones de ' + (isIncome ? 'cobro' : 'pago') + ' del ' + partyLabel().toLowerCase()"
+                    class="shrink-0 inline-flex items-center justify-center w-10 rounded-lg border border-blue-600 bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-sm">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
+              </svg>
+            </button>
+          </div>
+          @if (selectedObligation && remainingAfterSettlement() > 0.009) {
+            <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+              {{ isIncome ? 'Cobro' : 'Pago' }} parcial: tras este {{ isIncome ? 'cobro' : 'pago' }} la obligación quedará con un saldo pendiente de
+              <span class="font-semibold">{{ formatCurrency(remainingAfterSettlement()) }}</span>.
+            </p>
+          }
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">La obligación seleccionada se liquidará automáticamente al guardar el comprobante.</p>
+        </div>
+      }
+      @if (hasDocumentFields) {
+        @if (isReceipt) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fondo en efectivo</label>
+            <input [value]="selectedRegister()?.fondo || '—'" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
+          </div>
+        } @else {
+          @if (isDocumentSettlement) {
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Moneda</label>
+              <input [value]="selectedRegister()?.currency || 'CUP'" readonly
+                     class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
+            </div>
+          }
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isOtherCollection ? 'Cuenta a debitar' : 'Cuenta' }}</label>
+            <input [value]="cashAccountLabel()" readonly [title]="'Cuenta de efectivo de la caja que se ' + (isIncome ? 'debita' : 'acredita')"
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
+          </div>
+        }
+        @if (!isOtherCollection || isUsdRegister()) {
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tasa{{ isUsdRegister() ? ' *' : '' }}</label>
+          @if (isUsdRegister()) {
+            <input type="number" step="0.0001" min="0" [(ngModel)]="form.exchangeRate" name="exchangeRate"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Importe en CUP: {{ formatCurrency(montoCup(form.amount, form.exchangeRate)) }}</p>
+          } @else {
+            <input value="1" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
+          }
+        </div>
+        }
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isReceipt ? 'Nro. de recibo' : 'Nro. de documento' }}</label>
+          <input value="Automático al guardar" readonly
+                 class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 text-sm italic" />
+        </div>
+        @if (isOtherCollection) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Elaborado por *</label>
+            <input [(ngModel)]="form.performedBy" name="performedBy"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        }
+        @if (isReceipt) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Entregado por *</label>
+            <input [(ngModel)]="form.deliveredBy" name="deliveredBy"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        }
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha de emisión *</label>
+          <input type="date" [(ngModel)]="form.issueDate" name="issueDate"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        @if (isReceipt) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Recibido por *</label>
+            <input [(ngModel)]="form.receivedBy" name="receivedBy"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        }
+        @if (!isCollection) {
+        <div class="relative">
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de contrapartida *</label>
+          <input [(ngModel)]="counterpartQuery" name="counterpartQuery" (focus)="counterpartDrop.set(true)" (blur)="onCounterpartBlur('form')"
+                 placeholder="Filtrar cuenta" autocomplete="off"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          @if (counterpartDrop()) {
+            <div class="mt-1 w-full max-h-56 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+              @for (a of counterpartOptions(counterpartQuery); track a.code) {
+                <button type="button" (mousedown)="selectCounterpart(form, a.code, 'form')"
+                        class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                  {{ a.code }} - {{ a.name }}
+                </button>
+              } @empty {
+                <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin resultados</div>
+              }
+            </div>
+          }
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+            Subcuenta{{ counterpartSubOptions(form.counterpartAccount).length ? ' *' : '' }}
+          </label>
+          <select [(ngModel)]="form.counterpartSubaccount" name="counterpartSubaccount"
+                  [disabled]="!counterpartSubOptions(form.counterpartAccount).length"
+                  class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60">
+            <option value="">
+              {{ !form.counterpartAccount ? 'Seleccione la cuenta' : counterpartSubOptions(form.counterpartAccount).length ? 'Seleccionar subcuenta' : 'La cuenta no tiene subcuentas' }}
+            </option>
+            @for (s of counterpartSubOptions(form.counterpartAccount); track s.value) {
+              <option [value]="s.value">{{ s.label }}</option>
+            }
+          </select>
+        </div>
+        }
+      }
+      @if (isDeposit) {
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta bancaria *</label>
+          <select [(ngModel)]="depositBankAccountId" name="depositBankAccountId"
+                  class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="">{{ depositBanks().length ? 'Seleccionar cuenta' : 'Sin cuentas en la moneda de la caja' }}</option>
+            @for (b of depositBanks(); track b.id) {
+              <option [value]="b.id">{{ b.bankName }} - {{ b.accountNumber }} ({{ b.currency }})</option>
+            }
+          </select>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Genera el ingreso en Banco (concepto 24 — Depósito de efectivo).</p>
+        </div>
+      }
+      @if (!hasDocumentFields && !isTransfer) {
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Concepto</label>
+        @if (isIncome) {
+          <select [(ngModel)]="form.concept" name="concept"
+                  class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="">Seleccionar concepto</option>
+            @for (c of incomeConcepts(); track c.code) {
+              <option [value]="c.code">{{ c.code }} — {{ c.name }}</option>
+            }
+          </select>
+        } @else {
+          <input [(ngModel)]="form.concept" name="concept" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        }
+      </div>
+      }
+      <!-- Comentario -->
+      <div class="sm:col-span-2">
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ hasDocumentFields || isTransfer ? 'Comentario' : 'Descripción' }} *</label>
+        <textarea [(ngModel)]="form.description" name="description" rows="2" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+      </div>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal de selección de obligaciones (como en Banco) -->
+  @if (obligationsModalOpen()) {
+    <app-modal [isOpen]="obligationsModalOpen()" [title]="'Obligaciones de ' + (isIncome ? 'cobro' : 'pago') + ' · ' + form.counterpartyName"
+               maxWidthClass="max-w-4xl" [showConfirm]="false" (closeEvent)="closeObligationsModal()">
+      <div class="space-y-3">
+        <div class="relative">
+          <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
+          <input [(ngModel)]="obligationFilter" name="obligationFilter" placeholder="Filtrar por número o factura..." autocomplete="off"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg pl-9 pr-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        @if (loadingObligations()) {
+          <div class="py-10 text-center text-sm text-slate-500 dark:text-slate-400">Cargando obligaciones...</div>
+        } @else {
+          <div class="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 dark:bg-slate-900/50">
+                <tr>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Número</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">{{ isIncome ? 'Factura' : 'Factura/Compra' }}</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Vencimiento</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Importe</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">{{ isIncome ? 'Cobrado' : 'Pagado' }}</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+                  <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+                  <th class="px-3 py-2"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                @for (o of filteredObligations(); track o.id) {
+                  <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
+                      [class.bg-blue-50]="o.id === selectedObligationId"
+                      (click)="selectObligation(o)">
+                    <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ obligationNumber(o) }}</td>
+                    <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ o.invoiceNumber || o.purchaseNumber || '—' }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap" [class]="isObligationOverdue(o) ? 'text-red-600 dark:text-red-400' : 'text-slate-600 dark:text-slate-300'">{{ o.dueDate || '—' }}</td>
+                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ formatCurrency(o.originalAmount) }}</td>
+                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ formatCurrency(o.paidAmount) }}</td>
+                    <td class="px-3 py-2 text-right font-semibold whitespace-nowrap" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(o.balanceAmount) }}</td>
+                    <td class="px-3 py-2 text-center">
+                      <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium" [class]="obligationStatus(o).css">{{ obligationStatus(o).label }}</span>
+                    </td>
+                    <td class="px-3 py-2 text-right">
+                      @if (o.id === selectedObligationId) {
+                        <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                      } @else {
+                        <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="8" class="px-3 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                      {{ obligations().length ? 'Ninguna obligación coincide con el filtro.' : 'El ' + partyLabel().toLowerCase() + ' no tiene obligaciones de ' + (isIncome ? 'cobro' : 'pago') + ' pendientes.' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </app-modal>
+  }
+
+  <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+    <div class="p-4 border-b border-slate-200 dark:border-slate-700">
+      <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Comprobantes registrados</h2>
+    </div>
+    @if (isLoading()) {
+      <div class="flex items-center justify-center py-12 text-slate-500 text-sm">Cargando...</div>
+    } @else {
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-900/50">
+            <tr>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Número</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Tipo de comprobante</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Fecha</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Caja</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Descripción</th>
+              @if (!isIncome) {
+                <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Contrapartida</th>
+              }
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Monto</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            @for (m of movements(); track m.id) {
+              <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                <td class="px-4 py-3 dark:text-slate-300 font-mono">
+                  {{ m.movementNumber }}
+                  @if (isCancelled(m)) {
+                    <span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 align-middle">Anulado</span>
+                  }
+                </td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ documentTypeLabel(m.documentType) }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ m.movementDate | date:'yyyy-MM-dd' }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ registerLabelFor(m) }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ m.description }}</td>
+                @if (!isIncome) {
+                  <td class="px-4 py-3 dark:text-slate-300">{{ counterpartLabel(m) }}</td>
+                }
+                <td class="px-4 py-3 text-right dark:text-slate-300 font-semibold" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(m.amount) }}</td>
+                <td class="px-4 py-3 text-center">
+                  <div class="inline-flex items-center justify-center gap-2">
+                    <button (click)="openView(m)" title="Ver detalle" class="text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                    </button>
+                    @if (!isCancelled(m)) {
+                      @if (!isTransferMovement(m)) {
+                      <button (click)="openEdit(m)" title="Editar" class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                      </button>
+                      }
+                      <button (click)="cancelMovement(m)" title="Anular" class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 p-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                      </button>
+                    } @else {
+                      <button (click)="restoreMovement(m)" title="Anular cancelación" class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300 p-1 rounded hover:bg-amber-50 dark:hover:bg-amber-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 14l-4-4 4-4m-4 4h11a4 4 0 010 8h-1"/></svg>
+                      </button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td [attr.colspan]="isIncome ? 7 : 8" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400 text-sm">No hay comprobantes registrados</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  <!-- Modal de detalle (solo lectura) -->
+  @if (viewMovement(); as m) {
+    <app-modal [isOpen]="true" [title]="'Detalle · ' + (isIncome ? 'Ingreso' : 'Egreso')" [showConfirm]="false" (closeEvent)="viewMovement.set(null)">
+      <div class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <div><span class="text-slate-500 dark:text-slate-400">Número:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.movementNumber }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Tipo:</span> <span class="font-medium text-slate-900 dark:text-white">{{ documentTypeLabel(m.documentType) }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Caja:</span> <span class="font-medium text-slate-900 dark:text-white">{{ registerLabelFor(m) }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Fecha:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.movementDate | date:'dd/MM/yyyy' }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Monto:</span> <span class="font-semibold" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(m.amount) }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Tasa:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.exchangeRate || 1 }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Tercero:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.counterpartyName || '-' }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Contrapartida:</span> <span class="font-medium text-slate-900 dark:text-white">{{ counterpartLabel(m) }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Nro. documento:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.receiptNumber || m.documentNumber || '-' }}</span></div>
+          <div><span class="text-slate-500 dark:text-slate-400">Fecha de emisión:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.issueDate ? (m.issueDate | date:'dd/MM/yyyy') : '-' }}</span></div>
+          @if (m.deliveredBy) {
+            <div><span class="text-slate-500 dark:text-slate-400">Entregado por:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.deliveredBy }}</span></div>
+          }
+          @if (m.receivedBy) {
+            <div><span class="text-slate-500 dark:text-slate-400">Recibido por:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.receivedBy }}</span></div>
+          }
+          @if (m.performedBy) {
+            <div><span class="text-slate-500 dark:text-slate-400">Elaborado por:</span> <span class="font-medium text-slate-900 dark:text-white">{{ m.performedBy }}</span></div>
+          }
+          <div><span class="text-slate-500 dark:text-slate-400">Estado:</span> <span class="font-medium text-slate-900 dark:text-white">{{ isCancelled(m) ? 'Anulado' : 'Vigente' }}</span></div>
+        </div>
+        @if (m.description) {
+          <div><span class="text-slate-500 dark:text-slate-400">Comentario:</span> <span class="text-slate-900 dark:text-white">{{ m.description }}</span></div>
+        }
+      </div>
+    </app-modal>
+  }
+
+  <!-- Altas rápidas desde el buscador (fuera de los demás modales) -->
+  <app-customer-quick-create [isOpen]="isPartyCreateOpen() && partyCreateKind() === 'customer'" [name]="form.counterpartyName"
+                             (created)="onPartyCreated($event)" (closed)="isPartyCreateOpen.set(false)" />
+  <app-supplier-quick-create [isOpen]="isPartyCreateOpen() && partyCreateKind() === 'supplier'" [name]="form.counterpartyName"
+                             (created)="onPartyCreated($event)" (closed)="isPartyCreateOpen.set(false)" />
+</div>

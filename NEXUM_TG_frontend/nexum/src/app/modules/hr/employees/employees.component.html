@@ -1,0 +1,431 @@
+<div class="p-6 space-y-5">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'"
+         [class.bg-blue-50]="toast()!.type === 'info'"
+         [class.text-blue-800]="toast()!.type === 'info'"
+         [class.border-blue-200]="toast()!.type === 'info'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Empleados</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Personal, cargos y salarios contractuales que alimentan la nómina</p>
+    </div>
+    <button (click)="openCreate()"
+       class="inline-flex items-center justify-center gap-2 bg-violet-600 text-white px-4 py-2 rounded-lg hover:bg-violet-700 transition-colors text-sm font-medium shadow-sm">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+      </svg>
+      Nuevo Empleado
+    </button>
+  </div>
+
+  <!-- Stats -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+      <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Plantilla</p>
+      <p class="text-2xl font-bold text-slate-900 dark:text-white mt-1">{{ employees().length }}</p>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+      <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Activos</p>
+      <p class="text-2xl font-bold text-green-600 dark:text-green-400 mt-1">{{ countByStatus('active') }}</p>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+      <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">De baja</p>
+      <p class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">{{ countByStatus('on_leave') }}</p>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+      <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Salario activo</p>
+      <p class="text-2xl font-bold text-slate-900 dark:text-white mt-1">{{ activeSalaryTotal() | number:'1.2-2' }}</p>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm border border-slate-200 dark:border-slate-700">
+    <div class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-[200px] space-y-1">
+        <label class="text-xs font-medium text-slate-600 dark:text-slate-400">Buscar</label>
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value); applyFilters()"
+               placeholder="Nombre, código o cargo..."
+               class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-700 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[140px] space-y-1">
+        <label class="text-xs font-medium text-slate-600 dark:text-slate-400">Estado</label>
+        <select [value]="statusFilter()"
+                (change)="statusFilter.set($any($event.target).value); applyFilters()"
+                class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          <option value="active">Activo</option>
+          <option value="inactive">Inactivo</option>
+          <option value="on_leave">De baja</option>
+        </select>
+      </div>
+      <div class="min-w-[160px] space-y-1">
+        <label class="text-xs font-medium text-slate-600 dark:text-slate-400">Cargo</label>
+        <select [value]="positionFilter()"
+                (change)="positionFilter.set($any($event.target).value); applyFilters()"
+                class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          @for (pos of positions(); track pos.id) {
+            <option [value]="pos.id">{{ pos.name }}</option>
+          }
+        </select>
+      </div>
+      <div class="min-w-[180px] space-y-1">
+        <label class="text-xs font-medium text-slate-600 dark:text-slate-400">Tipo de contrato</label>
+        <select [value]="contractFilter()"
+                (change)="contractFilter.set($any($event.target).value); applyFilters()"
+                class="w-full px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-700 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          <option value="ordinary">Ordinario</option>
+          <option value="trial_period">Período a pruebas</option>
+          <option value="work_execution">Ejecución de obras</option>
+        </select>
+      </div>
+      <div class="flex gap-2">
+        <button (click)="resetFilters()"
+                class="px-4 py-2 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 text-sm font-medium rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+          Limpiar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  @if (isLoading()) {
+    <div class="flex items-center justify-center py-20">
+      <div class="flex flex-col items-center gap-3 text-slate-500">
+        <svg class="w-8 h-8 animate-spin text-violet-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span class="text-sm">Cargando empleados...</span>
+      </div>
+    </div>
+  }
+
+  <!-- Error -->
+  @if (hasError() && !isLoading()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-300 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>No se pudo conectar con el servidor.</span>
+      <button (click)="loadEmployees()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Tabla -->
+  @if (!isLoading()) {
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-slate-50 dark:bg-slate-900/50">
+            <tr>
+              <th class="px-5 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Código</th>
+              <th class="px-5 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Nombre</th>
+              <th class="px-5 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Cargo</th>
+              <th class="px-5 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Departamento</th>
+              <th class="px-5 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Contrato</th>
+              <th class="px-5 py-3 text-right text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Salario</th>
+              <th class="px-5 py-3 text-right text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Tasa salarial</th>
+              <th class="px-5 py-3 text-center text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Estado</th>
+              <th class="px-5 py-3 text-center text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            @for (emp of pagedEmployees(); track emp.id) {
+              <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                <td class="px-5 py-4">
+                  <span class="text-sm font-medium text-slate-900 dark:text-white font-mono">{{ emp.employeeCode }}</span>
+                </td>
+                <td class="px-5 py-4">
+                  <div class="text-sm font-medium text-slate-900 dark:text-white">{{ emp.firstName }} {{ emp.lastName }}</div>
+                  @if (emp.email) {
+                    <div class="text-xs text-slate-500 dark:text-slate-400">{{ emp.email }}</div>
+                  }
+                </td>
+                <td class="px-5 py-4">
+                  <span class="text-sm text-slate-600 dark:text-slate-300">{{ emp.position || '—' }}</span>
+                </td>
+                <td class="px-5 py-4">
+                  <span class="text-sm text-slate-600 dark:text-slate-300">{{ emp.departmentName || '—' }}</span>
+                </td>
+                <td class="px-5 py-4">
+                  @if (emp.contractTerm === 'indeterminate') {
+                    <span class="text-xs px-2 py-1 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-full">{{ getContractTermLabel(emp.contractTerm) }}</span>
+                  } @else {
+                    <span class="text-xs px-2 py-1 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-full">{{ getContractLabel(emp.contractType) }}</span>
+                  }
+                </td>
+                <td class="px-5 py-4 text-right">
+                  <span class="text-sm font-semibold text-slate-900 dark:text-white">{{ emp.salary | number:'1.2-2' }}</span>
+                </td>
+                <td class="px-5 py-4 text-right">
+                  <span class="text-sm font-semibold text-slate-900 dark:text-white">{{ emp.salaryRate | number:'1.2-4' }}</span>
+                  <span class="text-xs text-slate-500 dark:text-slate-400">/{{ emp.salaryUnit || 'día' }}</span>
+                </td>
+                <td class="px-5 py-4 text-center">
+                  <span class="inline-flex px-2 py-1 text-xs font-medium rounded-full"
+                        [class]="getStatusClass(emp.status)">
+                    {{ getStatusLabel(emp.status) }}
+                  </span>
+                </td>
+                <td class="px-5 py-4">
+                  <div class="flex justify-center gap-1">
+                    <button (click)="openEdit(emp)"
+                            class="p-1.5 text-violet-600 dark:text-violet-400 hover:bg-violet-50 dark:hover:bg-violet-900/30 rounded-lg transition-colors"
+                            title="Editar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                      </svg>
+                    </button>
+                    <button (click)="deleteEmployee(emp)"
+                            class="p-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
+                            title="Eliminar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+            @empty {
+              <tr>
+                <td colspan="9" class="px-5 py-16 text-center">
+                  <div class="flex flex-col items-center gap-2">
+                    <svg class="w-10 h-10 text-slate-300 dark:text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                            d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    </svg>
+                    <p class="text-sm font-medium text-slate-600 dark:text-slate-300">No hay empleados registrados</p>
+                    <p class="text-xs text-slate-400 dark:text-slate-500">Registre el primer empleado para comenzar</p>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+    </div>
+
+    @if (paginationConfig().totalPages > 1) {
+      <app-pagination [config]="paginationConfig()" (pageChange)="onPageChange($event)" />
+    }
+  }
+
+  <!-- Modal Crear / Editar -->
+  @if (isCreateOpen()) {
+    <app-modal [isOpen]="isCreateOpen()" (closeEvent)="closeCreate()" (confirmEvent)="saveEmployee()"
+               [title]="editingId() ? 'Editar Empleado' : 'Nuevo Empleado'"
+               [confirmText]="isSaving() ? 'Guardando...' : (editingId() ? 'Guardar cambios' : 'Registrar')"
+               confirmButtonClass="bg-violet-600 hover:bg-violet-700"
+               maxWidthClass="max-w-2xl">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Nombre <span class="text-red-500">*</span></label>
+          <input type="text" [(ngModel)]="form.firstName"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Apellidos <span class="text-red-500">*</span></label>
+          <input type="text" [(ngModel)]="form.lastName"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Código</label>
+          <input type="text" [(ngModel)]="form.employeeCode" placeholder="Automático si se deja vacío"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Carné de identidad</label>
+          <input type="text" [(ngModel)]="form.documentId"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Correo</label>
+          <input type="email" [(ngModel)]="form.email"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Teléfono</label>
+          <input type="text" [(ngModel)]="form.phone"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Banco</label>
+          <input type="text" [(ngModel)]="form.bankName" placeholder="Para el fichero de acreditación"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Cuenta bancaria</label>
+          <input type="text" [(ngModel)]="form.bankAccount" placeholder="Número de cuenta o tarjeta"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Vacaciones acumuladas al inicio (días)</label>
+          <input type="number" step="0.01" min="0" [(ngModel)]="form.initialVacationDays"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Importe acumulado al inicio</label>
+          <input type="number" step="0.01" min="0" [(ngModel)]="form.initialVacationAmount"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+          <p class="text-xs text-slate-400">Saldo de vacaciones que traía al entrar al sistema; de ahí sale la tarifa del pago</p>
+        </div>
+        <!-- Overtime rate and union membership removed per HR requirements -->
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Cargo</label>
+          <select [(ngModel)]="form.positionId" (ngModelChange)="onPositionSelected()"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option [ngValue]="null">Sin asignar</option>
+            @for (pos of positions(); track pos.id) {
+              <option [ngValue]="pos.id">{{ pos.name }}</option>
+            }
+          </select>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Departamento</label>
+          <select [(ngModel)]="form.departmentId"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option [ngValue]="null">Sin asignar</option>
+            @for (dept of departments(); track dept.id) {
+              <option [ngValue]="dept.id">{{ dept.name }}</option>
+            }
+          </select>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Centro de Costo</label>
+          <select [(ngModel)]="form.costCenterId"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option [ngValue]="null">Heredar del departamento</option>
+            @for (cc of costCenters(); track cc.id) {
+              <option [ngValue]="cc.id">{{ cc.code }} - {{ cc.name }}</option>
+            }
+          </select>
+          @if (selectedCostCenter()?.expenseAccountCode) {
+            <p class="text-xs text-slate-500 font-mono">Cuenta de gasto: {{ selectedCostCenter()?.expenseAccountCode }}</p>
+          } @else if (selectedCostCenter()) {
+            <p class="text-xs text-amber-600">Este centro no tiene cuenta de gasto asignada.</p>
+          }
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Cuenta de gasto (nómina)</label>
+          <input type="text" [(ngModel)]="form.expenseAccountCode" placeholder="Ej. 822, 700-0020"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+          <p class="text-xs text-slate-400">Si se indica, tiene prioridad sobre la del centro de costo.</p>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Actividad</label>
+          <select [(ngModel)]="form.activity"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option value="direct">Directo</option>
+            <option value="indirect">Indirecto</option>
+          </select>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Categoría ocupacional</label>
+          <select [(ngModel)]="form.occupationalCategory"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option [ngValue]="null">Sin asignar</option>
+            <option value="0010">0010 — Dirigentes</option>
+            <option value="0020">0020 — Técnicos</option>
+            <option value="0030">0030 — Trabajadores de Servicios</option>
+            <option value="0040">0040 — Obreros</option>
+            <option value="0050">0050 — Otros Trabajadores</option>
+          </select>
+          <p class="text-xs text-slate-400">Dato estadístico del Modelo SC-4-06.</p>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Nóminas por Pagar ({{ payable().account }})</label>
+          @if (payable().subaccounts.length) {
+            <select [(ngModel)]="form.payableSubaccount"
+                    class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+              <option [ngValue]="null">Sin asignar</option>
+              @for (s of payable().subaccounts; track s.code) {
+                <option [ngValue]="s.code">{{ s.code }} — {{ s.name }}</option>
+              }
+              @if (payableSubaccountMissing()) {
+                <option [ngValue]="form.payableSubaccount">{{ form.payableSubaccount }} (ya no existe)</option>
+              }
+            </select>
+            <p class="text-xs text-slate-400">Subcuenta donde se acredita el neto. Con varias subcuentas es obligatoria para procesar la nómina.</p>
+          } @else {
+            <p class="px-3 py-2 rounded-lg bg-slate-100 text-xs text-slate-600">La cuenta {{ payable().account }} no tiene subcuentas: el neto se acredita en ella. Puede crearlas en Contabilidad › Plan de cuentas.</p>
+          }
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Sector de empleo</label>
+          <select [(ngModel)]="form.employmentSector"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option value="state">Estatal</option>
+            <option value="non_state">No estatal</option>
+          </select>
+          <p class="text-xs text-slate-400">En maternidad, el sector no estatal lo paga la Filial INSS.</p>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Término del contrato</label>
+          <select [(ngModel)]="form.contractTerm" (ngModelChange)="onContractTermChange()"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option value="indeterminate">Indeterminado</option>
+            <option value="determinate">Determinado</option>
+          </select>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Fecha de ingreso</label>
+          <input type="date" [(ngModel)]="form.hireDate"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Salario</label>
+          <input type="number" min="0" step="0.01" [(ngModel)]="form.salary"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+        @if (form.contractTerm !== 'indeterminate') {
+          <div class="space-y-1">
+            <label class="text-xs font-medium text-slate-600">Tipo de contrato</label>
+            <select [(ngModel)]="form.contractType"
+                    class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+              <option value="ordinary">Ordinario</option>
+              <option value="trial_period">Período a pruebas</option>
+              <option value="work_execution">Ejecución de obras</option>
+            </select>
+          </div>
+        }
+        <div class="space-y-1">
+          <label class="text-xs font-medium text-slate-600">Estado</label>
+          <select [(ngModel)]="form.status"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+            <option value="active">Activo</option>
+            <option value="inactive">Inactivo</option>
+            <option value="on_leave">De baja</option>
+          </select>
+        </div>
+        <div class="space-y-1 md:col-span-2">
+          <label class="text-xs font-medium text-slate-600">Dirección</label>
+          <input type="text" [(ngModel)]="form.address"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"/>
+        </div>
+      </div>
+    </app-modal>
+  }
+
+</div>

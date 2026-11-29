@@ -1,0 +1,285 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'"
+         [class.bg-blue-50]="toast()!.type === 'info'"
+         [class.text-blue-800]="toast()!.type === 'info'"
+         [class.border-blue-200]="toast()!.type === 'info'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2.5 bg-gradient-to-br from-green-100 to-emerald-100 rounded-xl">
+        <svg class="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Movimientos de Inventario</h2>
+        <p class="text-xs text-slate-500">Gestión unificada de entradas, salidas y transferencias</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <button (click)="openTransferWizard()"
+              class="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-sm font-medium rounded-lg hover:from-blue-700 hover:to-indigo-700 shadow-sm shadow-blue-200 transition-all">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+        </svg>
+        Transferencia
+      </button>
+      <button (click)="openExitWizard()"
+              class="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-red-600 to-rose-600 text-white text-sm font-medium rounded-lg hover:from-red-700 hover:to-rose-700 shadow-sm shadow-red-200 transition-all">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"/>
+        </svg>
+        Nueva Salida
+      </button>
+      <button (click)="openEntryWizard()"
+              class="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-green-600 to-emerald-600 text-white text-sm font-medium rounded-lg hover:from-green-700 hover:to-emerald-700 shadow-sm shadow-green-200 transition-all">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Nueva Entrada
+      </button>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+    <div class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-[160px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Producto</label>
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value)"
+               placeholder="Buscar por nombre o código..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[140px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Desde</label>
+        <input type="date"
+               [value]="fromDate()"
+               (input)="fromDate.set($any($event.target).value)"
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[140px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Hasta</label>
+        <input type="date"
+               [value]="toDate()"
+               (input)="toDate.set($any($event.target).value)"
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[150px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Almacén</label>
+        <select [value]="selectedWarehouse()"
+                (change)="selectedWarehouse.set($any($event.target).value)"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          @for (wh of warehouses; track wh.id) {
+            <option [value]="wh.id">{{ wh.name }}</option>
+          }
+        </select>
+      </div>
+      <div class="min-w-[140px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Tipo</label>
+        <select [value]="selectedMovementType()"
+                (change)="selectedMovementType.set($any($event.target).value)"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          <option value="entry">Entrada</option>
+          <option value="exit">Salida</option>
+          <option value="return">Devolución</option>
+          <option value="transfer">Transferencia</option>
+        </select>
+      </div>
+      <div class="flex items-center gap-2">
+        <button (click)="applyFilters()"
+                class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors">
+          Filtrar
+        </button>
+        <button (click)="clearFilters()"
+                class="px-4 py-2 border border-slate-300 text-slate-600 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+          Limpiar
+        </button>
+        <app-export-component [exportDataFn]="exportDataFn" (exportComplete)="onExportComplete($event)" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Estado: cargando -->
+  @if (isLoading()) {
+    <div class="flex items-center justify-center py-20">
+      <div class="flex flex-col items-center gap-3 text-slate-500">
+        <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span class="text-sm">Cargando movimientos...</span>
+      </div>
+    </div>
+  }
+
+  <!-- Estado: error -->
+  @if (hasError() && !isLoading()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>No se pudo conectar con el servidor.</span>
+      <button (click)="loadMovements()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Tabla de movimientos -->
+  @if (!isLoading()) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th class="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Tipo</th>
+              <th class="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Código Mov.</th>
+              <th class="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Producto</th>
+              <th class="px-4 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Cant.</th>
+              <th class="px-4 py-3 text-right text-xs font-medium text-slate-700 uppercase tracking-wider">Importe</th>
+              <th class="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Fecha</th>
+              <th class="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Detalle</th>
+              <th class="px-4 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            @for (m of pagedMovements; track m.id ?? $index) {
+              <tr class="hover:bg-slate-50/50 transition-colors">
+                <td class="px-4 py-3 whitespace-nowrap">
+                  <div class="flex flex-col gap-1">
+                    <span class="text-xs font-semibold px-2 py-0.5 rounded-full border inline-block w-fit {{ typeClass(m.type) }}">
+                      {{ translateType(m.type) }}
+                    </span>
+                    @if (m.category) {
+                      <span class="text-[10px] font-medium px-2 py-0.5 rounded-full border inline-block w-fit {{ categoryClass(m.category) }}">
+                        {{ translateCategory(m.category) }}
+                      </span>
+                    }
+                  </div>
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap">
+                  @if (m.movementCode) {
+                    <div class="flex flex-col">
+                      <span class="text-xs font-bold text-slate-800 font-mono">{{ m.movementCode }}</span>
+                      <span class="text-[10px] text-slate-500 max-w-[140px] truncate" [title]="m.movementDescription || ''">{{ m.movementDescription }}</span>
+                    </div>
+                  } @else {
+                    <span class="text-xs text-slate-400">-</span>
+                  }
+                </td>
+                <td class="px-4 py-3">
+                  <p class="text-sm font-medium text-slate-900">{{ m.product.productName }}</p>
+                  <p class="text-xs text-slate-500 font-mono">{{ m.product.productCode }}</p>
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap text-center">
+                  <span class="text-sm font-semibold text-slate-700">{{ m.quantity }}</span>
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap text-right">
+                  <span class="text-sm font-medium text-slate-800">{{ formatCurrency(m.totalAmount) }}</span>
+                  @if (m.unitPrice) {
+                    <p class="text-[10px] text-slate-400">{{ formatCurrency(m.unitPrice) }}/u</p>
+                  }
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap">
+                  <span class="text-xs text-slate-600">{{ formatDate(m.createdAt) }}</span>
+                </td>
+                <td class="px-4 py-3">
+                  <span class="text-xs text-slate-500 max-w-[160px] truncate block">{{ translateComment(m.reason || m.label) }}</span>
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap">
+                  <div class="flex items-center justify-center gap-1">
+                    @if (m.product && m.product.stock > 0 && isEntry(m)) {
+                      <button (click)="openExit(m)"
+                              title="Salida rápida"
+                              class="p-1.5 bg-red-50 text-red-700 rounded-lg border border-red-200 hover:bg-red-100 transition-colors">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"/>
+                        </svg>
+                      </button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+            @empty {
+              <tr>
+                <td colspan="8" class="px-5 py-16 text-center">
+                  <div class="flex flex-col items-center gap-3 text-slate-400">
+                    <svg class="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                            d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                    </svg>
+                    <p class="text-sm font-medium">No hay movimientos registrados</p>
+                    <p class="text-xs">Registra la primera entrada con el botón <strong>"Nueva Entrada"</strong></p>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    @if (paginationConfig.totalPages > 1) {
+      <div class="mt-6">
+        <app-pagination [config]="paginationConfig" (pageChange)="onPageChange($event)" />
+      </div>
+    }
+  }
+
+</div>
+
+<!-- ═══ Sub-componentes ═══ -->
+
+<!-- Entry Wizard (entrada directa + compras) -->
+<app-entry-wizard
+  [isOpen]="isEntryWizardOpen()"
+  [entryTypes]="entryTypes()"
+  [warehouses]="warehouses"
+  (closeEvent)="closeEntryWizard()"
+  (submitDirectEntry)="onDirectEntrySubmit($event)"
+  (submitPurchase)="onPurchaseSubmit($event)">
+</app-entry-wizard>
+
+<!-- Exit Form (single product) -->
+<app-exit-form
+  [isOpen]="isExitFormOpen()"
+  [exitTypes]="exitTypes()"
+  [selectedMovement]="selectedForExit"
+  (closeEvent)="closeExitForm()"
+  (submitExit)="onExitSubmit($event)">
+</app-exit-form>
+
+<!-- Transfer Wizard (multi-product) -->
+<app-transfer-wizard
+  [isOpen]="isTransferWizardOpen()"
+  [warehouses]="warehouses"
+  (closeEvent)="closeTransferWizard()"
+  (submitTransfer)="onTransferWizardSubmit($event)">
+</app-transfer-wizard>
+
+<!-- Transfer Form (single product - legacy) -->
+<app-transfer-form
+  [isOpen]="isTransferFormOpen()"
+  [selectedMovement]="selectedForTransfer"
+  [warehouses]="warehouses"
+  (closeEvent)="closeTransferForm()"
+  (submitTransfer)="onTransferSubmit($event)">
+</app-transfer-form>

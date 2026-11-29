@@ -1,0 +1,523 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen space-y-6">
+  <!-- Header -->
+  <div class="flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-emerald-100 rounded-xl">
+        <svg class="w-5 h-5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Comprobantes Contables</h2>
+        <p class="text-xs text-slate-500">Gestión de asientos y operaciones contables</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      @if (selectedCount() > 0) {
+        <span class="text-sm text-slate-600">{{ selectedCount() }} seleccionado(s)</span>
+        @if (hasPostableSelected()) {
+          <button (click)="batchPost()"
+                  class="px-3 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors flex items-center gap-1">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+            Contabilizar seleccionados
+          </button>
+        }
+        @if (hasCancellableSelected()) {
+          <button (click)="batchCancel()"
+                  class="px-3 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors flex items-center gap-1">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+            </svg>
+            Anular seleccionados
+          </button>
+        }
+      }
+      <button (click)="createComprobante()"
+              class="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition-colors shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Nuevo Comprobante
+      </button>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+    <form [formGroup]="filterForm" class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div class="space-y-1">
+        <label class="text-xs font-medium text-slate-600">N° Comprobante</label>
+        <input type="text" 
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value); searchSubject.next($any($event.target).value)"
+               placeholder="Escribir número de comprobante..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+               aria-label="Buscar por número de comprobante"
+               role="combobox"
+               aria-expanded="false"
+               aria-autocomplete="list"/>
+      </div>
+      <div class="space-y-1">
+        <label class="text-xs font-medium text-slate-600">Cuenta</label>
+        <input type="text" formControlName="accountCode"
+               placeholder="Escribir código de cuenta..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"/>
+      </div>
+      <div class="space-y-1">
+        <label class="text-xs font-medium text-slate-600">Subcuenta</label>
+        <input type="text" formControlName="subaccountCode"
+               placeholder="Escribir código de subcuenta..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"/>
+      </div>
+      <div class="space-y-1">
+        <label class="text-xs font-medium text-slate-600">Estado</label>
+        <select formControlName="status"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent">
+          <option value="">Todos</option>
+          <option value="draft">Borrador</option>
+          <option value="posted">Contabilizado</option>
+          <option value="cancelled">Anulado</option>
+        </select>
+      </div>
+      <!-- Date Range -->
+      <div class="flex flex-col md:flex-row gap-4 mt-4">
+        <div class="flex-1 space-y-1">
+          <label class="text-xs font-medium text-slate-600">Fecha Desde</label>
+          <input type="date" formControlName="dateFrom"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"/>
+        </div>
+        <div class="flex-1 space-y-1">
+          <label class="text-xs font-medium text-slate-600">Fecha Hasta</label>
+          <input type="date" formControlName="dateTo"
+                 class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"/>
+        </div>
+        <div class="flex items-end">
+          <button type="button" (click)="resetFilters()"
+                  class="px-4 py-2 text-xs font-medium text-slate-500 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 transition-colors">
+            Limpiar
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- Loading State -->
+  @if (isLoading()) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-12 text-center">
+      <div class="animate-spin w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full mx-auto"></div>
+      <p class="text-sm text-slate-500 mt-2">Cargando comprobantes...</p>
+    </div>
+  }
+
+  <!-- Error State -->
+  @else if (hasError()) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-12 text-center">
+      <div class="text-red-500 mb-4">
+        <svg class="w-12 h-12 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+      </div>
+      <h3 class="text-lg font-semibold text-slate-900 mb-2">Error al cargar</h3>
+      <p class="text-sm text-slate-500">No se pudieron cargar los comprobantes. Intente nuevamente.</p>
+      <button (click)="loadComprobantes()"
+              class="mt-4 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors">
+        Reintentar
+      </button>
+    </div>
+  }
+
+  <!-- Entries Table: una fila por comprobante, líneas al expandir -->
+  @else {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <table class="w-full table-fixed">
+        <thead class="bg-slate-50 border-b border-slate-200">
+          <tr>
+            <th class="w-10 px-2 py-3"></th>
+            <th class="w-10 px-2 py-3 text-center">
+              <input type="checkbox" (change)="toggleAll($any($event.target).checked)" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
+            </th>
+            <th class="w-36 px-3 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">N° Comprobante</th>
+            <th class="w-24 px-3 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Fecha</th>
+            <th class="w-28 px-3 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Origen</th>
+            <th class="px-3 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Descripción</th>
+            <th class="w-28 px-3 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Débito</th>
+            <th class="w-28 px-3 py-3 text-right text-xs font-semibold text-slate-700 uppercase tracking-wider">Crédito</th>
+            <th class="w-28 px-3 py-3 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider">Estado</th>
+            <th class="w-36 px-3 py-3 text-center text-xs font-semibold text-slate-700 uppercase tracking-wider">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200">
+          @for (comprobante of pagedComprobantes(); track comprobante.id) {
+            <tr class="hover:bg-slate-50 transition-colors cursor-pointer" (click)="toggleExpand(comprobante.id)">
+              <td class="px-2 py-3 text-center">
+                <svg class="w-4 h-4 text-slate-400 transition-transform inline-block"
+                     [class.rotate-90]="isExpanded(comprobante.id)"
+                     fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                </svg>
+              </td>
+              <td class="px-2 py-3 text-center" (click)="$event.stopPropagation()">
+                <input type="checkbox" [checked]="isSelected(comprobante.id)" (change)="toggleSelection(comprobante.id, $any($event.target).checked)" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
+              </td>
+              <td class="px-3 py-3">
+                <div class="font-semibold text-sm text-slate-900 truncate">{{ comprobante.voucherNumber }}</div>
+                <div class="text-xs text-slate-400">{{ (comprobante.lines || []).length }} línea(s)</div>
+              </td>
+              <td class="px-3 py-3 text-xs text-slate-600">{{ comprobante.date }}</td>
+              <td class="px-3 py-3">
+                <div class="text-xs text-slate-700 truncate">{{ getSourceLabel(comprobante.sourceModule) }}</div>
+              </td>
+              <td class="px-3 py-3">
+                <div class="text-xs text-slate-500 italic truncate" title="{{ comprobante.description }}">
+                  {{ comprobante.description || '—' }}
+                </div>
+              </td>
+              <td class="px-3 py-3 text-right">
+                <div class="font-semibold text-sm text-blue-700">
+                  ${{ (comprobante.lines || []).reduce((sum, line) => sum + (line.debit ? +line.debit : 0), 0).toFixed(2) }}
+                </div>
+              </td>
+              <td class="px-3 py-3 text-right">
+                <div class="font-semibold text-sm text-green-700">
+                  ${{ (comprobante.lines || []).reduce((sum, line) => sum + (line.credit ? +line.credit : 0), 0).toFixed(2) }}
+                </div>
+              </td>
+              <td class="px-3 py-3 text-center">
+                <span class="px-2 py-1 text-xs font-medium rounded-full"
+                      [class]="getStatusClass(comprobante.status)">
+                  {{ getStatusLabel(comprobante.status) }}
+                </span>
+              </td>
+              <td class="px-3 py-3" (click)="$event.stopPropagation()">
+                <div class="flex items-center justify-center gap-1">
+                  @if (canEdit(comprobante)) {
+                    <button (click)="editComprobante(comprobante)"
+                            class="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="Editar comprobante">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                      </svg>
+                    </button>
+                  }
+                  <button (click)="viewEntries(comprobante)"
+                          class="p-1.5 text-purple-600 hover:text-purple-700 hover:bg-purple-50 rounded-lg transition-colors"
+                          title="Ver detalles">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                    </svg>
+                  </button>
+                  @if (isManual(comprobante) && comprobante.status === 'draft') {
+                    <button (click)="postComprobante(comprobante)"
+                            class="p-1.5 text-green-600 hover:text-green-700 hover:bg-green-50 rounded-lg transition-colors"
+                            title="Contabilizar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                      </svg>
+                    </button>
+                  }
+                  @if (isManual(comprobante) && comprobante.status === 'draft') {
+                    <button (click)="deleteComprobante(comprobante)"
+                            class="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Eliminar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  }
+                  @if (isManual(comprobante) && comprobante.status === 'posted') {
+                    <button (click)="cancelComprobante(comprobante)"
+                            class="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Anular">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  }
+                </div>
+              </td>
+            </tr>
+
+            <!-- Líneas del comprobante al expandir -->
+            @if (isExpanded(comprobante.id)) {
+              <tr class="bg-slate-50/60">
+                <td colspan="10" class="px-8 py-3">
+                  <table class="w-full text-xs">
+                    <thead>
+                      <tr class="text-left text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                        <th class="w-8 px-2 py-2">#</th>
+                        <th class="px-2 py-2">Cuenta</th>
+                        <th class="px-2 py-2">Subcuenta</th>
+                        <th class="px-2 py-2">Subelemento</th>
+                        <th class="px-2 py-2">Centro de Costo</th>
+                        @if (comprobante.sourceModule === 'fixed-assets') {
+                          <th class="px-2 py-2">Área</th>
+                        }
+                        <th class="w-28 px-2 py-2 text-right">Débito</th>
+                        <th class="w-28 px-2 py-2 text-right">Crédito</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      @for (line of (comprobante.lines || []).sort((a, b) => (a.lineOrder || 0) - (b.lineOrder || 0)); track line.id || $index) {
+                        <tr>
+                          <td class="px-2 py-2 text-slate-400">{{ line.lineOrder }}</td>
+                          <td class="px-2 py-2 font-mono text-slate-900" [title]="line.accountName || ''">{{ line.accountCode || '-' }}</td>
+                          <td class="px-2 py-2 font-mono text-slate-900" [title]="line.subaccountName || ''">{{ subaccountDisplay(line) }}</td>
+                          <td class="px-2 py-2 font-mono text-slate-900" [title]="getElementTooltip(line)">{{ line.subelement || line.element || '-' }}</td>
+                          <td class="px-2 py-2 font-mono text-slate-900" [title]="line.costCenter?.name || ''">{{ line.costCenter?.code || line.costCenterId || '-' }}</td>
+                          @if (comprobante.sourceModule === 'fixed-assets') {
+                            <td class="px-2 py-2 font-mono text-slate-900" [title]="line.area?.name || ''">{{ line.area?.name || line.areaId || '-' }}</td>
+                          }
+                          <td class="px-2 py-2 text-right">
+                            @if (+line.debit > 0) {
+                              <span class="font-semibold text-blue-700">${{ (+line.debit).toFixed(2) }}</span>
+                            } @else {
+                              <span class="text-slate-300">-</span>
+                            }
+                          </td>
+                          <td class="px-2 py-2 text-right">
+                            @if (+line.credit > 0) {
+                              <span class="font-semibold text-green-700">${{ (+line.credit).toFixed(2) }}</span>
+                            } @else {
+                              <span class="text-slate-300">-</span>
+                            }
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            }
+          }
+
+          <!-- Empty State -->
+          @if (pagedComprobantes().length === 0) {
+            <tr>
+              <td colspan="10" class="px-6 py-16 text-center">
+                <div class="flex flex-col items-center gap-3 text-slate-400">
+                  <svg class="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                  </svg>
+                  <p class="text-sm font-medium text-slate-600">No hay comprobantes registrados</p>
+                  <p class="text-xs text-slate-500">Crea tu primer comprobante contable para comenzar</p>
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+
+      <!-- Pagination -->
+      <div class="mt-4 px-5 pb-4">
+        <app-pagination [config]="paginationConfig()" (pageChange)="onPageChange($event)" />
+      </div>
+    </div>
+  }
+</div>
+
+<!-- ═══ Create/Edit Voucher Modal ═══ -->
+@if (showModal()) {
+  <div class="fixed inset-0 z-50 flex items-start justify-center pt-10 bg-black/50" (click)="closeModal()">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] overflow-y-auto" (click)="$event.stopPropagation()">
+      <!-- Modal Header -->
+      <div class="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 rounded-t-2xl">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xl font-bold text-slate-900">
+            {{ editingVoucher() ? 'Editar Comprobante' : 'Nuevo Comprobante' }}
+          </h2>
+          <button (click)="closeModal()" class="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+            <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Modal Body -->
+      <form [formGroup]="voucherForm" (ngSubmit)="saveVoucher()" class="p-6 space-y-5" appEnterAsTab>
+        <!-- Description and Date Section -->
+        <div class="space-y-4">
+          <div class="flex gap-4 items-start">
+            <div class="flex-1">
+              <label class="text-xs font-semibold text-slate-600 uppercase">Descripción del Comprobante</label>
+              <input type="text" formControlName="description" placeholder="Ingrese una descripción detallada del comprobante"
+                     class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"/>
+            </div>
+            <div class="w-40">
+              <label class="text-xs font-semibold text-slate-600 uppercase">Fecha</label>
+              <input type="date" formControlName="date"
+                     class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"/>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lines Section -->
+        <div class="space-y-4">
+          <h3 class="text-sm font-semibold text-slate-700 uppercase">Líneas del Comprobante</h3>
+
+          <!-- Lines Container -->
+          <div formArrayName="lines" class="space-y-3">
+            @for (lineGroup of getLineControls(); track $index; let i = $index) {
+              <app-voucher-line-form 
+                [lineIndex]="i" 
+                [lineGroup]="lineGroup" 
+                [canRemove]="getLineControls().length > 1"
+                (removeLine)="removeLine($event)"
+                (debitChange)="onDebitChange($event.value, $event.index)"
+                (creditChange)="onCreditChange($event.value, $event.index)">
+              </app-voucher-line-form>
+            }
+          </div>
+
+          <!-- Add Line Button -->
+          <div class="flex justify-end pt-2">
+            <button type="button" (click)="addLine()"
+                    class="px-4 py-2 text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors flex items-center gap-2">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+              </svg>
+              Agregar Línea
+            </button>
+          </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+          <button type="button" (click)="closeModal()"
+                  class="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
+            Cancelar
+          </button>
+          <button type="submit" [disabled]="isSaving() || voucherForm.invalid"
+                  class="px-5 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2">
+            @if (isSaving()) {
+              <div class="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full"></div>
+            }
+            {{ editingVoucher() ? 'Actualizar' : 'Crear Comprobante' }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+}
+
+<!-- ═══ Entries Detail Panel ═══ -->
+@if (showEntriesDetail() && selectedComprobante()) {
+  <div class="fixed inset-0 z-50 flex items-start justify-center pt-10 bg-black/50" (click)="closeEntriesDetail()">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[80vh] overflow-y-auto" (click)="$event.stopPropagation()">
+      <div class="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 rounded-t-2xl">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">{{ selectedComprobante()!.voucherNumber }}</h2>
+            <p class="text-xs text-slate-500">{{ selectedComprobante()!.description }}</p>
+          </div>
+          <button (click)="closeEntriesDetail()" class="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+            <svg class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Voucher Info -->
+      <div class="px-6 py-4 grid grid-cols-2 md:grid-cols-3 gap-3 border-b border-slate-100 bg-slate-50/50">
+        <div>
+          <div class="text-xs text-slate-500">Fecha</div>
+          <div class="text-sm font-medium text-slate-900">{{ selectedComprobante()!.date }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-slate-500">Origen</div>
+          <div class="text-sm font-medium text-slate-900">{{ getSourceLabel(selectedComprobante()!.sourceModule) }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-slate-500">Estado</div>
+          <span class="inline-flex px-2 py-0.5 text-xs font-medium rounded-full" [class]="getStatusClass(selectedComprobante()!.status)">
+            {{ getStatusLabel(selectedComprobante()!.status) }}
+          </span>
+        </div>
+      </div>
+
+      <!-- Lines Table -->
+      <div class="px-6 py-4">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50">
+            <tr>
+              <th class="px-3 py-2 text-left text-xs font-medium text-slate-600">#</th>
+              <th class="px-3 py-2 text-left text-xs font-medium text-slate-600">Cuenta</th>
+              <th class="px-3 py-2 text-left text-xs font-medium text-slate-600">Subcuenta</th>
+              <th class="px-3 py-2 text-left text-xs font-medium text-slate-600">Subelemento</th>
+              <th class="px-3 py-2 text-left text-xs font-medium text-slate-600">Centro Costo</th>
+              @if (detailAreaVisible()) {
+                <th class="px-3 py-2 text-left text-xs font-medium text-slate-600">Área</th>
+              }
+              <th class="px-3 py-2 text-right text-xs font-medium text-slate-600">Débito</th>
+              <th class="px-3 py-2 text-right text-xs font-medium text-slate-600">Crédito</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            @for (line of selectedComprobante()!.lines.sort((a, b) => a.lineOrder - b.lineOrder); track $index) {
+              <tr class="hover:bg-slate-50/50">
+                <td class="px-3 py-2 text-xs text-slate-400">{{ line.lineOrder }}</td>
+                <td class="px-3 py-2" [title]="line.accountName || ''">
+                  <div class="text-xs font-mono text-slate-900">{{ line.accountCode || '-' }}</div>
+                </td>
+                <td class="px-3 py-2" [title]="line.subaccountName || ''">
+                  <div class="text-xs font-mono text-slate-900">{{ subaccountDisplay(line) }}</div>
+                </td>
+                <td class="px-3 py-2" [title]="getElementTooltip(line)">
+                  <div class="text-xs font-mono text-slate-900">{{ line.subelement || line.element || '-' }}</div>
+                </td>
+                <td class="px-3 py-2" [title]="line.costCenter?.name || ''">
+                  <div class="text-xs font-mono text-slate-900">{{ line.costCenter?.code || line.costCenterId || '-' }}</div>
+                </td>
+                @if (detailAreaVisible()) {
+                  <td class="px-3 py-2" [title]="line.area?.name || ''">
+                    <div class="text-xs font-mono text-slate-900">{{ line.area?.name || line.areaId || '-' }}</div>
+                  </td>
+                }
+                <td class="px-3 py-2 text-right">
+                  @if (+line.debit > 0) {
+                    <span class="text-xs font-semibold text-blue-700">${{ (+line.debit).toFixed(2) }}</span>
+                  } @else {
+                    <span class="text-xs text-slate-300">-</span>
+                  }
+                </td>
+                <td class="px-3 py-2 text-right">
+                  @if (+line.credit > 0) {
+                    <span class="text-xs font-semibold text-green-700">${{ (+line.credit).toFixed(2) }}</span>
+                  } @else {
+                    <span class="text-xs text-slate-300">-</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+          <tfoot class="border-t-2 border-slate-300 font-bold">
+            <tr>
+              <td [attr.colspan]="detailTotalColspan()" class="px-3 py-3 text-right text-xs text-slate-700 uppercase">Totales</td>
+              <td class="px-3 py-3 text-right text-sm text-blue-700">
+                ${{ (selectedComprobante()!.lines || []).reduce((sum, line) => sum + (+line.debit || 0), 0).toFixed(2) }}
+              </td>
+              <td class="px-3 py-3 text-right text-sm text-green-700">
+                ${{ (selectedComprobante()!.lines || []).reduce((sum, line) => sum + (+line.credit || 0), 0).toFixed(2) }}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </div>
+}
+
+<!-- ═══ Toast ═══ -->
+@if (toast()) {
+  <div class="fixed bottom-4 right-4 z-50">
+    <div class="px-4 py-3 rounded-xl shadow-lg text-sm font-medium"
+         [class]="toast()?.type === 'success' ? 'bg-green-600 text-white' : toast()?.type === 'error' ? 'bg-red-600 text-white' : 'bg-blue-600 text-white'">
+      {{ toast()?.message }}
+    </div>
+  </div>
+}

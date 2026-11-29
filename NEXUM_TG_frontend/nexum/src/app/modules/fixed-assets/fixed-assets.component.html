@@ -1,0 +1,1080 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-purple-100 rounded-xl">
+        <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Activos Fijos</h2>
+        <p class="text-xs text-slate-500">Gestión y depreciación de activos de la empresa</p>
+      </div>
+    </div>
+    @if (openMenu()) {
+      <div class="fixed inset-0 z-30" (click)="closeMenus()"></div>
+    }
+    <div class="flex items-center gap-3">
+      <button (click)="openDepreciationModal()"
+              class="flex items-center gap-2 h-10 px-4 py-2 bg-amber-600 text-white text-sm font-medium rounded-xl hover:bg-amber-700 transition-colors shadow-sm whitespace-nowrap">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        Procesar Depreciación
+      </button>
+
+      <!-- Altas -->
+      <div class="relative">
+        <button (click)="toggleMenu('altas')"
+                class="flex items-center gap-2 h-10 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 transition-colors shadow-sm whitespace-nowrap">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+          </svg>
+          Altas
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+          </svg>
+        </button>
+        @if (openMenu() === 'altas') {
+          <div class="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-40">
+            @for (concept of acquisitionConcepts; track concept.value) {
+              <button (click)="openCreate(concept.value)"
+                      class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-blue-50 transition-colors">
+                {{ concept.label }}
+              </button>
+            }
+          </div>
+        }
+      </div>
+
+      <!-- Bajas -->
+      <div class="relative">
+        <button (click)="toggleMenu('bajas')"
+                class="flex items-center gap-2 h-10 px-4 py-2 bg-orange-600 text-white text-sm font-medium rounded-xl hover:bg-orange-700 transition-colors shadow-sm whitespace-nowrap">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/>
+          </svg>
+          Bajas
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+          </svg>
+        </button>
+        @if (openMenu() === 'bajas') {
+          <div class="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-40">
+            @for (concept of disposalConcepts; track concept.value) {
+              <button (click)="openDispose(undefined, concept.value)"
+                      class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-orange-50 transition-colors">
+                {{ concept.label }}
+              </button>
+            }
+          </div>
+        }
+      </div>
+
+      <!-- Movimientos internos -->
+      <div class="relative">
+        <button (click)="toggleMenu('internos')"
+                class="flex items-center gap-2 h-10 px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-xl hover:bg-purple-700 transition-colors shadow-sm whitespace-nowrap">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+          </svg>
+          Movimientos internos
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+          </svg>
+        </button>
+        @if (openMenu() === 'internos') {
+          <div class="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-40">
+            <button (click)="openRevalueModal()"
+                    class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-purple-50 transition-colors">
+              Avalúo de AFT
+            </button>
+            <button (click)="openTransferModal()"
+                    class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-purple-50 transition-colors">
+              Traspasos
+            </button>
+          </div>
+        }
+      </div>
+
+      <!-- Investigaciones pendientes -->
+      <button (click)="openInvestigationsModal()"
+              class="relative flex items-center gap-2 h-10 px-4 py-2 bg-slate-700 text-white text-sm font-medium rounded-xl hover:bg-slate-800 transition-colors shadow-sm whitespace-nowrap">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+        </svg>
+        Investigaciones
+        @if (pendingInvestigationCount() > 0) {
+          <span class="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-xs font-bold rounded-full px-1.5 py-0.5">
+            {{ pendingInvestigationCount() }}
+          </span>
+        }
+      </button>
+    </div>
+  </div>
+
+  <!-- Estado error -->
+  @if (hasError()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>Error al cargar los activos fijos</span>
+      <button (click)="loadAll()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Tarjetas resumen -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <!-- Total activos -->
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+      <div class="flex items-center gap-3">
+        <div class="p-2.5 bg-purple-50 rounded-lg">
+          <svg class="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+          </svg>
+        </div>
+        <div>
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Total activos</p>
+          <p class="text-lg font-bold text-slate-800">{{ assets().length }}</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Valor adquisición -->
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+      <div class="flex items-center gap-3">
+        <div class="p-2.5 bg-blue-50 rounded-lg">
+          <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+        </div>
+        <div>
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Valor adquisición</p>
+          <p class="text-lg font-bold text-slate-800">${{ totalAcquisitionValue() | number:'1.2-2' }}</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Valor neto contable -->
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+      <div class="flex items-center gap-3">
+        <div class="p-2.5 bg-green-50 rounded-lg">
+          <svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+          </svg>
+        </div>
+        <div>
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Valor neto contable</p>
+          <p class="text-lg font-bold text-slate-800">${{ totalCurrentValue() | number:'1.2-2' }}</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Depreciado acumulado -->
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+      <div class="flex items-center gap-3">
+        <div class="p-2.5 bg-amber-50 rounded-lg">
+          <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>
+          </svg>
+        </div>
+        <div>
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Depreciado acumulado</p>
+          <p class="text-lg font-bold text-amber-700">${{ totalDepreciated() | number:'1.2-2' }}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Export buttons -->
+  <div class="flex justify-end gap-3 mb-6">
+    <button (click)="exportToExcel()"
+            class="flex items-center gap-2 h-9 px-3 py-2 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-xl hover:bg-slate-50 transition-colors shadow-sm">
+      <svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M9 17v1a1 1 0 001 1h4a1 1 0 001-1v-1m3-2V8a2 2 0 00-2-2H8a2 2 0 00-2 2v7m3-2h6"/>
+      </svg>
+      Exportar Excel
+    </button>
+    <button (click)="exportToPdf()"
+            class="flex items-center gap-2 h-9 px-3 py-2 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-xl hover:bg-slate-50 transition-colors shadow-sm">
+      <svg class="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+      </svg>
+      Exportar PDF
+    </button>
+  </div>
+
+  <!-- Tabla -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+    @if (isLoading()) {
+      <div class="flex items-center justify-center py-20">
+        <div class="flex flex-col items-center gap-3 text-slate-500">
+          <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          <span class="text-sm">Cargando activos...</span>
+        </div>
+      </div>
+    } @else if (assets().length === 0) {
+      <div class="flex flex-col items-center justify-center py-20 text-slate-400">
+        <svg class="w-12 h-12 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+        </svg>
+        <p class="text-lg font-medium">No hay activos fijos registrados</p>
+        <p class="text-sm mt-1">Use el menú "Altas" para registrar una compra, donación o sobrante de AFT</p>
+      </div>
+    } @else {
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600">Código</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600">Nombre</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600">Grupo</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600">Subgrupo</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600">Concepto</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600">Tasa</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600">V. Adquisición</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600">Dep. Mensual</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600">V. Actual</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600">Estado</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            @for (asset of assets(); track asset.id) {
+              <tr class="hover:bg-slate-50 transition-colors">
+                <td class="px-4 py-3 font-mono text-xs text-slate-600">{{ asset.assetCode }}</td>
+                <td class="px-4 py-3">
+                  <p class="font-medium text-slate-900">{{ asset.name }}</p>
+                  @if (asset.location) {
+                    <p class="text-xs text-slate-400">{{ asset.location }}</p>
+                  }
+                </td>
+                <td class="px-4 py-3 text-slate-600 text-xs">{{ getGroupName(asset.groupNumber) }}</td>
+                <td class="px-4 py-3 text-slate-600 text-xs">{{ asset.subgroup }}</td>
+                <td class="px-4 py-3 text-xs">
+                  @if (asset.status === 'disposed' && asset.disposalType) {
+                    <span class="text-orange-700">{{ getDisposalConceptLabel(asset.disposalType) }}</span>
+                  } @else {
+                    <span class="text-slate-600">{{ getAcquisitionConceptLabel(asset.acquisitionType) }}</span>
+                  }
+                </td>
+                <td class="px-4 py-3 text-right font-semibold text-amber-700">{{ getDepreciationRate(asset) }}</td>
+                <td class="px-4 py-3 text-right text-slate-700">{{ asset.acquisitionValue | number:'1.2-2' }}</td>
+                <td class="px-4 py-3 text-right text-blue-600 font-medium">{{ getMonthlyDepreciation(asset) }}</td>
+                <td class="px-4 py-3 text-right font-semibold"
+                    [class.text-green-700]="calculateCurrentValue(asset) > 0"
+                    [class.text-slate-400]="calculateCurrentValue(asset) === 0">
+                  {{ calculateCurrentValue(asset) | number:'1.2-2' }}
+                </td>
+                <td class="px-4 py-3">
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium"
+                        [class]="getStatusClass(asset.status)">
+                    {{ getStatusLabel(asset.status) }}
+                  </span>
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex items-center justify-center gap-1">
+                    <button (click)="downloadActa(asset, asset.status === 'disposed' ? 'baja' : 'recepcion')"
+                            [title]="asset.status === 'disposed' ? 'Acta de Baja' : 'Acta de Entrega/Recepción'"
+                            class="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                      </svg>
+                    </button>
+                    <button (click)="openEdit(asset)" title="Editar"
+                            class="p-1.5 hover:bg-blue-100 rounded-lg text-blue-600 transition-colors">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                      </svg>
+                    </button>
+                    <button (click)="deleteAsset(asset)" title="Eliminar"
+                            class="p-1.5 hover:bg-red-100 rounded-lg text-red-600 transition-colors">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+</div>
+
+<!-- Modal Formulario -->
+<app-modal
+  [isOpen]="showForm()"
+  [title]="editingAsset ? 'Editar Activo Fijo' : getAcquisitionConceptLabel(acquisitionConcept())"
+  confirmText="Guardar"
+  iconEmoji="🏢"
+  iconBgClass="bg-blue-50"
+  confirmButtonClass="bg-blue-600 hover:bg-blue-700"
+  maxWidthClass="max-w-2xl"
+  (closeEvent)="showForm.set(false)"
+  (confirmEvent)="onSubmit()">
+  <form [formGroup]="form" class="space-y-4">
+    @if (!editingAsset) {
+      <div class="bg-blue-50 border border-blue-200 rounded-lg p-3">
+        <p class="text-sm text-blue-700">
+          <strong>Concepto de alta:</strong> {{ getAcquisitionConceptLabel(acquisitionConcept()) }}
+        </p>
+        <p class="text-xs text-blue-600 mt-1">
+          @if (acquisitionConcept() === 'compra') {
+            Genera obligación con el proveedor (Cuentas por Pagar).
+          } @else if (acquisitionConcept() === 'donacion') {
+            Se acredita a Donaciones Recibidas; no genera Cuentas por Pagar.
+          } @else if (acquisitionConcept() === 'carga_inicial') {
+            Registra un activo que ya existía con la depreciación que trae acumulada. El asiento debita la
+            cuenta del activo, acredita la 375 por la depreciación acumulada y la contrapartida (600 por
+            defecto) por el valor neto. No genera Cuentas por Pagar; la depreciación se procesa desde el mes
+            siguiente a la fecha de la carga.
+          } @else {
+            Se acredita a Sobrantes en Investigación; no genera Cuentas por Pagar.
+          }
+        </p>
+      </div>
+    }
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Código *</label>
+        <input formControlName="assetCode" [readOnly]="!!editingAsset"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              [class.bg-slate-50]="!!editingAsset" placeholder="AF-001">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre *</label>
+        <input formControlName="name"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Descripción del activo">
+      </div>
+
+      <div class="sm:col-span-2">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Descripción</label>
+        <textarea formControlName="description" rows="2"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Detalles adicionales..."></textarea>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Grupo de depreciación *</label>
+        <select formControlName="groupNumber"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                [class.bg-slate-50]="!!editingAsset">
+          <option value="">Seleccionar grupo...</option>
+          @for (g of catalog(); track g.group_number) {
+            <option [value]="g.group_number">Grupo {{ g.group_number }} — {{ g.group_name }}</option>
+          }
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Subgrupo *</label>
+        <select formControlName="subgroup"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                [class.bg-slate-50]="!!editingAsset || !selectedGroup()">
+          <option value="">{{ selectedGroup() ? 'Seleccionar subgrupo...' : 'Primero seleccione un grupo' }}</option>
+          @if (selectedGroup()) {
+            @for (sg of selectedGroup()!.subgroups; track $index) {
+              <option [value]="sg.name">{{ sg.name }} ({{ sg.rate }}%)</option>
+            }
+          }
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Detalle del subgrupo</label>
+        <input formControlName="subgroupDetail" [readOnly]="!!editingAsset"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              [class.bg-slate-50]="!!editingAsset">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Valor de adquisición *</label>
+        <input formControlName="acquisitionValue" type="number" min="0.01" step="0.01"
+              [readOnly]="!!editingAsset"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              [class.bg-slate-50]="!!editingAsset">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de adquisición *</label>
+        <input formControlName="acquisitionDate" type="date" [readOnly]="!!editingAsset"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              [class.bg-slate-50]="!!editingAsset">
+      </div>
+
+      @if (!editingAsset && acquisitionConcept() === 'carga_inicial') {
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de la carga inicial *</label>
+          <input formControlName="openingDate" type="date"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Depreciación acumulada a la fecha</label>
+          <input formControlName="openingAccumulatedDepreciation" type="number" min="0" step="0.01"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+
+        <div class="sm:col-span-2">
+          <p class="text-xs" [class.text-slate-500]="openingNetValue >= 0" [class.text-red-600]="openingNetValue < 0">
+            Valor neto en libros: <strong>{{ openingNetValue | number:'1.2-2' }}</strong>
+            @if (openingNetValue < 0) { — la depreciación acumulada supera el valor de adquisición }
+          </p>
+        </div>
+      } @else if (editingAsset?.acquisitionType === 'carga_inicial') {
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de la carga inicial</label>
+          <input [value]="editingAsset?.openingDate?.substring(0, 10) || ''" readonly
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Depreciación acumulada en la carga</label>
+          <input [value]="(editingAsset?.openingAccumulatedDepreciation || 0) | number:'1.2-2'" readonly
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50">
+        </div>
+      }
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Área</label>
+        <select formControlName="areaId"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="">Seleccionar área...</option>
+          @for (area of areas(); track area.id) {
+            <option [value]="area.id">{{ area.name }}</option>
+          }
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Centro de costo</label>
+        <select formControlName="costCenterId"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="">Seleccionar centro de costo...</option>
+          @for (cc of costCenters(); track cc.id) {
+            <option [value]="cc.id">{{ cc.code }} — {{ cc.name }}</option>
+          }
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta de gasto</label>
+        <input formControlName="responsiblePerson" [readOnly]="true"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Se autocompleta según el centro de costo">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta del activo fijo *</label>
+        <app-code-combobox
+          [items]="assetAccounts()"
+          [control]="$any(form.get('assetAccountCode'))"
+          placeholder="Buscar cuenta de AFT..."></app-code-combobox>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta del activo fijo</label>
+        <app-code-combobox
+          [items]="subaccountsFor(form.get('assetAccountCode')?.value)"
+          [control]="$any(form.get('assetSubaccountCode'))"
+          [disabled]="!form.get('assetAccountCode')?.value"
+          placeholder="Buscar subcuenta..."></app-code-combobox>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta de contrapartida *</label>
+        <app-code-combobox
+          [items]="movementAccounts()"
+          [control]="$any(form.get('counterpartAccountCode'))"
+          placeholder="Buscar cuenta..."></app-code-combobox>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta de contrapartida</label>
+        <app-code-combobox
+          [items]="subaccountsFor(form.get('counterpartAccountCode')?.value)"
+          [control]="$any(form.get('counterpartSubaccountCode'))"
+          [disabled]="!form.get('counterpartAccountCode')?.value"
+          placeholder="Buscar subcuenta..."></app-code-combobox>
+      </div>
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal Áreas -->
+<app-modal
+  [isOpen]="showAreaModal()"
+  title="Áreas"
+  iconEmoji="🗂️"
+  iconBgClass="bg-emerald-50"
+  confirmText="Nueva área"
+  confirmButtonClass="bg-emerald-600 hover:bg-emerald-700"
+  maxWidthClass="max-w-2xl"
+  (closeEvent)="closeAreaModal()"
+  (confirmEvent)="openAreaForm()">
+  <div class="space-y-4 max-h-[70vh] overflow-y-auto">
+    @if (areas().length === 0) {
+      <p class="text-sm text-slate-500 text-center py-6">No hay áreas registradas.</p>
+    } @else {
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 border-b border-slate-200">
+          <tr>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Nombre</th>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Descripción</th>
+            <th class="text-center px-3 py-2 font-semibold text-slate-600">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          @for (area of areas(); track area.id) {
+            <tr>
+              <td class="px-3 py-2">{{ area.name }}</td>
+              <td class="px-3 py-2 text-slate-500">{{ area.description }}</td>
+              <td class="px-3 py-2 text-center">
+                <button (click)="openAreaForm(area)" class="text-blue-600 hover:underline mr-2">Editar</button>
+                <button (click)="deleteArea(area)" class="text-red-600 hover:underline">Eliminar</button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  </div>
+</app-modal>
+
+<!-- Modal Formulario de Área -->
+<app-modal
+  [isOpen]="showAreaForm()"
+  [title]="editingArea ? 'Editar área' : 'Nueva área'"
+  iconEmoji="🗂️"
+  iconBgClass="bg-emerald-50"
+  confirmText="Guardar"
+  confirmButtonClass="bg-emerald-600 hover:bg-emerald-700"
+  (closeEvent)="closeAreaForm()"
+  (confirmEvent)="onAreaSubmit()">
+  <form [formGroup]="areaForm" class="space-y-3">
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Nombre *</label>
+      <input formControlName="name"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+             placeholder="Nombre del área">
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 mb-1">Descripción</label>
+      <textarea formControlName="description" rows="2"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                placeholder="Detalles..."></textarea>
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal Procesar Depreciación -->
+<app-modal
+  [isOpen]="showDepreciationModal()"
+  title="Procesar Depreciación Mensual"
+  confirmText="Procesar"
+  iconEmoji="📅"
+  iconBgClass="bg-amber-50"
+  confirmButtonClass="bg-amber-600 hover:bg-amber-700"
+  maxWidthClass="max-w-md"
+  (closeEvent)="showDepreciationModal.set(false)"
+  (confirmEvent)="processDepreciationSubmit()">
+  <form [formGroup]="depreciationForm" class="space-y-4">
+    <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+      <p class="text-sm text-amber-700">
+        Esta acción procesará la depreciación mensual para todos los activos fijos activos y generará el voucher contable correspondiente.
+      </p>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Año *</label>
+      <input formControlName="year" type="number" min="2000" max="2100"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Mes *</label>
+      <select formControlName="month"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+        <option [value]="1">Enero</option>
+        <option [value]="2">Febrero</option>
+        <option [value]="3">Marzo</option>
+        <option [value]="4">Abril</option>
+        <option [value]="5">Mayo</option>
+        <option [value]="6">Junio</option>
+        <option [value]="7">Julio</option>
+        <option [value]="8">Agosto</option>
+        <option [value]="9">Septiembre</option>
+        <option [value]="10">Octubre</option>
+        <option [value]="11">Noviembre</option>
+        <option [value]="12">Diciembre</option>
+      </select>
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal Baja de Activo -->
+<app-modal
+  [isOpen]="showDisposeModal()"
+  [title]="getDisposalConceptLabel(disposalConcept())"
+  confirmText="Registrar"
+  iconEmoji="🗑️"
+  iconBgClass="bg-red-50"
+  confirmButtonClass="bg-red-600 hover:bg-red-700"
+  maxWidthClass="max-w-lg"
+  (closeEvent)="showDisposeModal.set(false)"
+  (confirmEvent)="disposeSubmit()">
+  <form [formGroup]="disposeForm" class="space-y-4">
+    <div class="bg-red-50 border border-red-200 rounded-lg p-3">
+      <p class="text-sm text-red-700">
+        <strong>Concepto:</strong> {{ getDisposalConceptLabel(disposalConcept()) }}
+      </p>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Activo fijo *</label>
+      <select formControlName="assetId"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500">
+        <option value="">Seleccionar activo...</option>
+        @for (asset of activeAssets(); track asset.id) {
+          <option [value]="asset.id">
+            {{ asset.assetCode }} — {{ asset.name }} (valor neto: {{ asset.currentValue | number:'1.2-2' }})
+          </option>
+        }
+      </select>
+      @if (activeAssets().length === 0) {
+        <p class="text-xs text-slate-500 mt-1">No hay activos fijos activos disponibles.</p>
+      }
+    </div>
+
+    @if (disposalConcept() === 'venta') {
+      <div class="bg-amber-50 border border-amber-200 rounded-lg p-3">
+        <p class="text-sm text-amber-700">
+          <strong>Acción manual requerida:</strong> la factura de venta no se genera automáticamente. El contador debe emitirla desde el módulo de Facturación.
+        </p>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Importe de venta</label>
+        <input formControlName="saleAmount" type="number" min="0" step="0.01"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+              placeholder="Si se omite, se usa el valor neto contable">
+      </div>
+    }
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Motivo de la baja *</label>
+      <textarea formControlName="reason" rows="3"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                placeholder="Describa el motivo de la baja..."></textarea>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de baja</label>
+      <input formControlName="disposalDate" type="date"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta del activo fijo *</label>
+      <app-code-combobox
+        [items]="assetAccounts()"
+        [control]="$any(disposeForm.get('assetAccountCode'))"
+        placeholder="Buscar cuenta de AFT..."></app-code-combobox>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta del activo fijo</label>
+      <app-code-combobox
+        [items]="subaccountsFor(disposeForm.get('assetAccountCode')?.value)"
+        [control]="$any(disposeForm.get('assetSubaccountCode'))"
+        [disabled]="!disposeForm.get('assetAccountCode')?.value"
+        placeholder="Buscar subcuenta..."></app-code-combobox>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">
+        Cuenta de contrapartida *
+        <span class="text-slate-400 font-normal">(pérdida, donación, faltante, etc.)</span>
+      </label>
+      <app-code-combobox
+        [items]="movementAccounts()"
+        [control]="$any(disposeForm.get('counterpartAccountCode'))"
+        placeholder="Buscar cuenta..."></app-code-combobox>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta de contrapartida</label>
+      <app-code-combobox
+        [items]="subaccountsFor(disposeForm.get('counterpartAccountCode')?.value)"
+        [control]="$any(disposeForm.get('counterpartSubaccountCode'))"
+        [disabled]="!disposeForm.get('counterpartAccountCode')?.value"
+        placeholder="Buscar subcuenta..."></app-code-combobox>
+    </div>
+
+    @if (disposalConcept() === 'venta' || disposalConcept() === 'devolucion_compra') {
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta de cobro/pago</label>
+        <app-code-combobox
+          [items]="movementAccounts()"
+          [control]="$any(disposeForm.get('proceedsAccountCode'))"
+          placeholder="Buscar cuenta de cobro/pago..."></app-code-combobox>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta de cobro/pago</label>
+        <app-code-combobox
+          [items]="subaccountsFor(disposeForm.get('proceedsAccountCode')?.value)"
+          [control]="$any(disposeForm.get('proceedsSubaccountCode'))"
+          [disabled]="!disposeForm.get('proceedsAccountCode')?.value"
+          placeholder="Buscar subcuenta..."></app-code-combobox>
+      </div>
+    }
+  </form>
+</app-modal>
+
+<!-- Modal Avalúo (Movimiento interno) -->
+<app-modal
+  [isOpen]="showRevalueModal()"
+  title="Avalúo de Activo Fijo"
+  confirmText="Registrar avalúo"
+  iconEmoji="⚖️"
+  iconBgClass="bg-purple-50"
+  confirmButtonClass="bg-purple-600 hover:bg-purple-700"
+  maxWidthClass="max-w-lg"
+  (closeEvent)="showRevalueModal.set(false)"
+  (confirmEvent)="revalueSubmit()">
+  <form [formGroup]="revalueForm" class="space-y-4">
+    <div class="bg-purple-50 border border-purple-200 rounded-lg p-3">
+      <p class="text-sm text-purple-700">
+        El avalúo ajusta el valor contable del activo y genera el comprobante de superávit o déficit de revalorización.
+      </p>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Activo fijo *</label>
+      <select formControlName="assetId"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+        <option value="">Seleccionar activo...</option>
+        @for (asset of activeAssets(); track asset.id) {
+          <option [value]="asset.id">
+            {{ asset.assetCode }} — {{ asset.name }} (valor neto: {{ asset.currentValue | number:'1.2-2' }})
+          </option>
+        }
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Nuevo valor tasado *</label>
+      <input formControlName="newValue" type="number" min="0.01" step="0.01"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha del avalúo *</label>
+      <input formControlName="revaluationDate" type="date"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Referencia de tasación</label>
+      <input formControlName="appraisalReference"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+            placeholder="No. de dictamen o peritaje">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Motivo del avalúo *</label>
+      <textarea formControlName="reason" rows="3"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                placeholder="Describa el fundamento del avalúo..."></textarea>
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal Mejora capitalizable -->
+<app-modal
+  [isOpen]="showImprovementModal()"
+  title="Mejora capitalizable de AFT"
+  confirmText="Capitalizar"
+  iconEmoji="🛠️"
+  iconBgClass="bg-purple-50"
+  confirmButtonClass="bg-purple-600 hover:bg-purple-700"
+  maxWidthClass="max-w-lg"
+  (closeEvent)="showImprovementModal.set(false)"
+  (confirmEvent)="improvementSubmit()">
+  <form [formGroup]="improvementForm" class="space-y-4">
+    <div class="bg-purple-50 border border-purple-200 rounded-lg p-3">
+      <p class="text-sm text-purple-700">
+        Las inversiones que aumentan la capacidad o vida útil del activo incrementan su valor
+        (débito 240) y generan la obligación con el proveedor (crédito 410).
+      </p>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Activo fijo *</label>
+      <select formControlName="assetId"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+        <option value="">Seleccionar activo...</option>
+        @for (asset of activeAssets(); track asset.id) {
+          <option [value]="asset.id">
+            {{ asset.assetCode }} — {{ asset.name }} (valor neto: {{ asset.currentValue | number:'1.2-2' }})
+          </option>
+        }
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Importe de la mejora *</label>
+      <input formControlName="amount" type="number" min="0.01" step="0.01"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de la mejora *</label>
+      <input formControlName="improvementDate" type="date"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Descripción de la mejora *</label>
+      <textarea formControlName="description" rows="3"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                placeholder="Detalle la inversión realizada..."></textarea>
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal Traspaso entre dependencias -->
+<app-modal
+  [isOpen]="showTransferModal()"
+  title="Traspaso de AFT"
+  confirmText="Registrar traspaso"
+  iconEmoji="🔁"
+  iconBgClass="bg-purple-50"
+  confirmButtonClass="bg-purple-600 hover:bg-purple-700"
+  maxWidthClass="max-w-lg"
+  (closeEvent)="showTransferModal.set(false)"
+  (confirmEvent)="transferSubmit()">
+  <form [formGroup]="transferForm" class="space-y-4">
+    <div class="bg-purple-50 border border-purple-200 rounded-lg p-3">
+      <p class="text-sm text-purple-700">
+        El traspaso mueve el activo fijo al área y centro de costo seleccionados.
+      </p>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Activo fijo *</label>
+      <select formControlName="assetId"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+        <option value="">Seleccionar activo...</option>
+        @for (asset of activeAssets(); track asset.id) {
+          <option [value]="asset.id">{{ asset.assetCode }} — {{ asset.name }}</option>
+        }
+      </select>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Área destino *</label>
+        <select formControlName="targetAreaId"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+          <option [value]="null">Seleccionar área...</option>
+          @for (area of areas(); track area.id) {
+            <option [value]="area.id">{{ area.name }}</option>
+          }
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Centro de costo destino</label>
+        <select formControlName="targetCostCenterId"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+          <option value="">Seleccionar centro de costo...</option>
+          @for (cc of costCenters(); track cc.id) {
+            <option [value]="cc.id">{{ cc.code }} — {{ cc.name }}</option>
+          }
+        </select>
+      </div>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha del traspaso *</label>
+      <input formControlName="transferDate" type="date"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Motivo del traspaso *</label>
+      <textarea formControlName="reason" rows="3"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"></textarea>
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal Investigaciones pendientes -->
+<app-modal
+  [isOpen]="showInvestigationModal()"
+  title="Faltantes y sobrantes en investigación"
+  iconEmoji="🔎"
+  iconBgClass="bg-slate-100"
+  confirmText="Actualizar"
+  confirmButtonClass="bg-slate-700 hover:bg-slate-800"
+  maxWidthClass="max-w-3xl"
+  (closeEvent)="showInvestigationModal.set(false)"
+  (confirmEvent)="loadInvestigations()">
+  <div class="space-y-4 max-h-[70vh] overflow-y-auto">
+    <div class="bg-slate-50 border border-slate-200 rounded-lg p-3">
+      <p class="text-sm text-slate-600">
+        Estos saldos permanecen en las cuentas <strong>332 Faltantes en Investigación</strong> y
+        <strong>555 Sobrantes en Investigación</strong> hasta que se registre el resultado de la
+        investigación. La resolución no es automática.
+      </p>
+    </div>
+
+    @if (investigations().length === 0) {
+      <p class="text-sm text-slate-500 text-center py-6">No hay investigaciones pendientes.</p>
+    } @else {
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 border-b border-slate-200">
+          <tr>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Tipo</th>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Activo</th>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Fecha</th>
+            <th class="text-right px-3 py-2 font-semibold text-slate-600">Importe</th>
+            <th class="text-center px-3 py-2 font-semibold text-slate-600">Acción</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          @for (item of investigations(); track item.assetId) {
+            <tr>
+              <td class="px-3 py-2">
+                <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium"
+                      [class.bg-red-100]="item.type === 'shortage'"
+                      [class.text-red-800]="item.type === 'shortage'"
+                      [class.bg-green-100]="item.type === 'surplus'"
+                      [class.text-green-800]="item.type === 'surplus'">
+                  {{ getInvestigationTypeLabel(item.type) }}
+                </span>
+              </td>
+              <td class="px-3 py-2">
+                <p class="font-medium text-slate-800">{{ item.assetCode }}</p>
+                <p class="text-xs text-slate-500">{{ item.name }}</p>
+              </td>
+              <td class="px-3 py-2 text-slate-600 text-xs">{{ item.date }}</td>
+              <td class="px-3 py-2 text-right font-semibold text-slate-800">
+                {{ item.amount | number:'1.2-2' }}
+              </td>
+              <td class="px-3 py-2 text-center">
+                <button (click)="openResolveModal(item)" class="text-blue-600 hover:underline">
+                  Resolver
+                </button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  </div>
+</app-modal>
+
+<!-- Modal Resolver investigación -->
+<app-modal
+  [isOpen]="showResolveModal()"
+  [title]="'Resolver ' + getInvestigationTypeLabel(selectedInvestigation?.type)"
+  confirmText="Registrar resolución"
+  iconEmoji="✅"
+  iconBgClass="bg-slate-100"
+  confirmButtonClass="bg-slate-700 hover:bg-slate-800"
+  maxWidthClass="max-w-lg"
+  (closeEvent)="showResolveModal.set(false)"
+  (confirmEvent)="resolveInvestigationSubmit()">
+  <form [formGroup]="resolveForm" class="space-y-4">
+    <div class="bg-slate-50 border border-slate-200 rounded-lg p-3">
+      <p class="text-sm text-slate-700">
+        <strong>Activo:</strong> {{ selectedInvestigation?.assetCode }} — {{ selectedInvestigation?.name }}
+      </p>
+      <p class="text-sm text-slate-600 mt-1">
+        Saldo en investigación: {{ selectedInvestigation?.amount | number:'1.2-2' }}
+      </p>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Resultado de la investigación *</label>
+      <select formControlName="resolution"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500">
+        <option value="">Seleccionar...</option>
+        @if (selectedInvestigation?.type === 'shortage') {
+          <option value="responsible">Cobrar al responsable (Débito 335)</option>
+          <option value="loss">Asumir como pérdida (Débito 845)</option>
+        } @else {
+          <option value="income">Reconocer ingreso (Crédito 950)</option>
+        }
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Importe a resolver *</label>
+      <input formControlName="amount" type="number" min="0.01" step="0.01"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500">
+      <p class="text-xs text-slate-500 mt-1">Puede resolverse parcialmente; el resto queda en investigación.</p>
+    </div>
+
+    @if (resolveForm.get('resolution')?.value === 'responsible') {
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Responsable</label>
+        <input formControlName="responsibleName"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500"
+              placeholder="Nombre del responsable a cobrar">
+      </div>
+    }
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de resolución *</label>
+      <input formControlName="resolutionDate" type="date"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Observaciones</label>
+      <textarea formControlName="notes" rows="2"
+                class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-500"
+                placeholder="Acta o dictamen de la investigación..."></textarea>
+    </div>
+  </form>
+</app-modal>

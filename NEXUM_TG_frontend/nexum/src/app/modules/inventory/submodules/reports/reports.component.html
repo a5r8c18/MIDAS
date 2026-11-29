@@ -1,0 +1,556 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-orange-100 rounded-xl">
+        <svg class="w-5 h-5 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Reportes</h2>
+        <p class="text-xs text-slate-500">Informes de recepción, entrega y traslados</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 mb-6 overflow-hidden">
+    <div class="flex border-b border-slate-200">
+      <button type="button"
+              (click)="switchTab('reception')"
+              [class.bg-white]="activeTab() === 'reception'"
+              [class.border-b-2]="activeTab() === 'reception'"
+              [class.border-blue-500]="activeTab() === 'reception'"
+              [class.text-blue-600]="activeTab() === 'reception'"
+              [class.text-slate-600]="activeTab() !== 'reception'"
+              class="flex-1 px-6 py-3 text-sm font-medium transition-colors">
+        Informes de Recepción
+      </button>
+      <button type="button"
+              (click)="switchTab('delivery')"
+              [class.bg-white]="activeTab() === 'delivery'"
+              [class.border-b-2]="activeTab() === 'delivery'"
+              [class.border-blue-500]="activeTab() === 'delivery'"
+              [class.text-blue-600]="activeTab() === 'delivery'"
+              [class.text-slate-600]="activeTab() !== 'delivery'"
+              class="flex-1 px-6 py-3 text-sm font-medium transition-colors">
+        Vales de Entrega
+      </button>
+      <button type="button"
+              (click)="switchTab('transfer')"
+              [class.bg-white]="activeTab() === 'transfer'"
+              [class.border-b-2]="activeTab() === 'transfer'"
+              [class.border-blue-500]="activeTab() === 'transfer'"
+              [class.text-blue-600]="activeTab() === 'transfer'"
+              [class.text-slate-600]="activeTab() !== 'transfer'"
+              class="flex-1 px-6 py-3 text-sm font-medium transition-colors">
+        SC-2-22 Traslados
+      </button>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+    <div class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-[160px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Producto/Documento</label>
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value)"
+               placeholder="Buscar..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[150px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Fecha desde</label>
+        <input type="date"
+               [value]="fromDate()"
+               (input)="fromDate.set($any($event.target).value)"
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[150px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Fecha hasta</label>
+        <input type="date"
+               [value]="toDate()"
+               (input)="toDate.set($any($event.target).value)"
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="flex gap-2">
+        <button (click)="applyFilters()"
+                class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors">
+          Aplicar
+        </button>
+        <button (click)="clearFilters()"
+                class="px-4 py-2 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+          Limpiar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Estado cargando -->
+  @if (isLoading()) {
+    <div class="flex items-center justify-center py-20">
+      <div class="flex flex-col items-center gap-3 text-slate-500">
+        <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span class="text-sm">Cargando reportes...</span>
+      </div>
+    </div>
+  }
+
+  <!-- Estado error -->
+  @if (hasError() && !isLoading()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>No se pudo conectar con el servidor.</span>
+      <button (click)="loadReports()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Tabla -->
+  @if (!isLoading()) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              @if (activeTab() !== 'transfer') {
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Documento</th>
+                @if (activeTab() === 'reception') {
+                  <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Proveedor</th>
+                }
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Entidad</th>
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Almacén</th>
+              } @else {
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">N° Comp.</th>
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Almacén Origen</th>
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Almacén Destino</th>
+                <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Categoría</th>
+              }
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Total</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Fecha</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            @for (item of pagedReports; track $index) {
+              <tr class="hover:bg-slate-50/50 transition-colors">
+                @if (!isTransfer(item)) {
+                  <td class="px-5 py-4">
+                    <div class="flex items-center gap-2">
+                      <span class="text-sm font-medium text-slate-900">{{ $any(item).document }}</span>
+                      @if (isReturn(item)) {
+                        <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700 whitespace-nowrap">
+                          Devolución
+                        </span>
+                      }
+                    </div>
+                  </td>
+                  @if (activeTab() === 'reception') {
+                    <td class="px-5 py-4">
+                      <span class="text-sm text-slate-700">{{ isReception(item) ? item.supplier : '-' }}</span>
+                    </td>
+                  }
+                  <td class="px-5 py-4">
+                    <span class="text-sm text-slate-700">{{ $any(item).entity }}</span>
+                  </td>
+                  <td class="px-5 py-4">
+                    <span class="text-sm text-slate-700">{{ $any(item).warehouse }}</span>
+                  </td>
+                } @else {
+                  <td class="px-5 py-4">
+                    <span class="text-xs font-mono text-slate-500">{{ item.id.substring(0,8).toUpperCase() }}</span>
+                  </td>
+                  <td class="px-5 py-4">
+                    <span class="text-sm text-slate-700">{{ item.sourceWarehouse || '-' }}</span>
+                  </td>
+                  <td class="px-5 py-4">
+                    <span class="text-sm text-slate-700">{{ item.destinationWarehouse || '-' }}</span>
+                  </td>
+                  <td class="px-5 py-4">
+                    <span class="text-xs font-medium px-2 py-0.5 rounded-full"
+                          [class.bg-blue-100]="item.category === 'insumo'"
+                          [class.text-blue-700]="item.category === 'insumo'"
+                          [class.bg-amber-100]="item.category === 'mercancia'"
+                          [class.text-amber-700]="item.category === 'mercancia'"
+                          [class.bg-purple-100]="item.category === 'produccion'"
+                          [class.text-purple-700]="item.category === 'produccion'">
+                      {{ item.category || '-' }}
+                    </span>
+                  </td>
+                }
+                <td class="px-5 py-4">
+                  <span class="text-sm font-semibold text-green-700">
+                    ${{ (item.details.totalAmount || 0) | number:'1.2-2' }}
+                  </span>
+                </td>
+                <td class="px-5 py-4">
+                  <span class="text-sm text-slate-600">{{ formatDate(item.created_at) }}</span>
+                </td>
+                <td class="px-5 py-4 whitespace-nowrap">
+                  <div class="flex items-center gap-2">
+                    <button (click)="openDetails(item)"
+                            class="text-blue-600 hover:text-blue-700 transition-colors"
+                            title="Detalles">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+            @empty {
+              <tr>
+                <td [attr.colspan]="activeTab() === 'delivery' ? 6 : 7" class="px-5 py-16 text-center">
+                  <div class="flex flex-col items-center gap-2 text-slate-400">
+                    <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                            d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                    </svg>
+                    <p class="text-sm font-medium">No hay reportes disponibles</p>
+                    <p class="text-xs">Pruebe con otros filtros</p>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (paginationConfig.totalPages > 1) {
+        <div class="mt-6">
+          <app-pagination [config]="paginationConfig" (pageChange)="onPageChange($event)" />
+        </div>
+      }
+    </div>
+  }
+
+</div>
+
+<!-- Modal: Detalles del reporte -->
+<app-modal
+  [isOpen]="!!selectedReport()"
+  title="Detalles del Reporte"
+  confirmText="Cerrar"
+  iconEmoji="📄"
+  iconBgClass="bg-blue-50"
+  confirmButtonClass="bg-blue-600 hover:bg-blue-700"
+  maxWidthClass="max-w-3xl"
+  (closeEvent)="closeDetails()"
+  (confirmEvent)="closeDetails()">
+  @if (selectedReport(); as report) {
+    <div class="space-y-4">
+      <!-- Tipo de reporte -->
+      <div>
+        @if (isTransfer(report)) {
+          <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800">
+            SC-2-22 Comprobante de Traslado
+          </span>
+        } @else if (isReception(report)) {
+          <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+            Informe de Recepción
+          </span>
+        } @else if (isReturn(report)) {
+          <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+            Devolución de Almacén
+          </span>
+        } @else {
+          <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-orange-100 text-orange-800">
+            Vale de Entrega
+          </span>
+        }
+      </div>
+
+      <!-- Cabecera -->
+      <div class="grid grid-cols-2 gap-4 text-sm">
+        @if (isTransfer(report)) {
+          <div>
+            <span class="font-semibold text-slate-700">N° Comprobante:</span>
+            <span class="ml-2 text-slate-600 font-mono">{{ report.id.substring(0,8).toUpperCase() }}</span>
+          </div>
+          <div>
+            <span class="font-semibold text-slate-700">Categoría:</span>
+            <span class="ml-2 text-slate-600">{{ report.category || '-' }}</span>
+          </div>
+          <div>
+            <span class="font-semibold text-slate-700">Almacén Origen:</span>
+            <span class="ml-2 text-slate-600">{{ report.sourceWarehouse || '-' }}</span>
+          </div>
+          <div>
+            <span class="font-semibold text-slate-700">Almacén Destino:</span>
+            <span class="ml-2 text-slate-600">{{ report.destinationWarehouse || '-' }}</span>
+          </div>
+          <div>
+            <span class="font-semibold text-slate-700">Motivo:</span>
+            <span class="ml-2 text-slate-600">{{ report.reason || '-' }}</span>
+          </div>
+          <div>
+            <span class="font-semibold text-slate-700">Emitido por:</span>
+            <span class="ml-2 text-slate-600">{{ report.userName || '-' }}</span>
+          </div>
+        } @else {
+          <div>
+            <span class="font-semibold text-slate-700">Documento:</span>
+            <span class="ml-2 text-slate-600">{{ $any(report).document }}</span>
+          </div>
+          @if (isReception(report)) {
+            <div>
+              <span class="font-semibold text-slate-700">Proveedor:</span>
+              <span class="ml-2 text-slate-600">{{ report.supplier }}</span>
+            </div>
+          }
+          <div>
+            <span class="font-semibold text-slate-700">Entidad:</span>
+            <span class="ml-2 text-slate-600">{{ $any(report).entity }}</span>
+          </div>
+          <div>
+            <span class="font-semibold text-slate-700">Almacén:</span>
+            <span class="ml-2 text-slate-600">{{ $any(report).warehouse }}</span>
+          </div>
+        }
+        <div>
+          <span class="font-semibold text-slate-700">Fecha:</span>
+          <span class="ml-2 text-slate-600">{{ formatDate(report.created_at) }}</span>
+        </div>
+        <div>
+          <span class="font-semibold text-slate-700">Total:</span>
+          <span class="ml-2 text-green-700 font-semibold">
+            ${{ (report.details.totalAmount || 0) | number:'1.2-2' }}
+          </span>
+        </div>
+      </div>
+
+      <!-- Tabla de productos -->
+      <div class="border border-slate-200 rounded-lg overflow-hidden">
+        <table class="w-full">
+          <thead class="bg-slate-50">
+            <tr>
+              <th class="px-4 py-2 text-left text-xs font-medium text-slate-600 uppercase">Código</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-slate-600 uppercase">Descripción</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-slate-600 uppercase">Unidad</th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-slate-600 uppercase">Cantidad</th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-slate-600 uppercase">P. Unit.</th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-slate-600 uppercase">Importe</th>
+              @if (isReception(report)) {
+                <th class="px-4 py-2 text-left text-xs font-medium text-slate-600 uppercase">Vencimiento</th>
+              }
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            @for (product of report.details.products; track product.code) {
+              <tr>
+                <td class="px-4 py-2 text-sm text-slate-700 font-mono">{{ product.code }}</td>
+                <td class="px-4 py-2 text-sm text-slate-700">{{ product.description }}</td>
+                <td class="px-4 py-2 text-sm text-slate-700">{{ product.unit }}</td>
+                <td class="px-4 py-2 text-sm text-slate-700 text-right">{{ product.quantity }}</td>
+                <td class="px-4 py-2 text-sm text-slate-700 text-right">${{ product.unitPrice | number:'1.2-8' }}</td>
+                <td class="px-4 py-2 text-sm text-slate-700 text-right font-semibold">${{ product.amount | number:'1.2-2' }}</td>
+                @if (isReception(report) && hasExpirationDate(product)) {
+                  <td class="px-4 py-2 text-sm text-slate-700">{{ product.expirationDate ?? '-' }}</td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Transportista y Responsables (solo recepción) -->
+      @if (isReception(report)) {
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Transportista -->
+          <div class="border border-slate-200 rounded-lg p-4">
+            <h4 class="text-sm font-semibold text-slate-700 mb-3">Transportista</h4>
+            <div class="space-y-2 text-sm">
+              <div>
+                <span class="font-medium text-slate-600">Nombre:</span>
+                <span class="ml-2 text-slate-700">{{ report.transportista?.nombre || '-' }}</span>
+              </div>
+              <div>
+                <span class="font-medium text-slate-600">CI:</span>
+                <span class="ml-2 text-slate-700">{{ report.transportista?.ci || '-' }}</span>
+              </div>
+              <div>
+                <span class="font-medium text-slate-600">Chapa:</span>
+                <span class="ml-2 text-slate-700">{{ report.transportista?.chapa || '-' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Responsables -->
+          <div class="border border-slate-200 rounded-lg p-4">
+            <h4 class="text-sm font-semibold text-slate-700 mb-3">Responsables</h4>
+            <div class="space-y-2 text-sm">
+              <div>
+                <span class="font-medium text-slate-600">Jefe de Almacén:</span>
+                <span class="ml-2 text-slate-700">{{ report.responsables?.jefeAlmacen || '-' }}</span>
+              </div>
+              <div>
+                <span class="font-medium text-slate-600">Recepcionado por:</span>
+                <span class="ml-2 text-slate-700">{{ report.responsables?.recepcionadoPor || '-' }}</span>
+              </div>
+              <div>
+                <span class="font-medium text-slate-600">Anotado por:</span>
+                <span class="ml-2 text-slate-700">{{ report.responsables?.anotadoPor || '-' }}</span>
+              </div>
+              <div>
+                <span class="font-medium text-slate-600">Contabilizado por:</span>
+                <span class="ml-2 text-slate-700">{{ report.responsables?.contabilizadoPor || '-' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  }
+  <div modal-actions class="flex gap-2">
+    @if (selectedReport() && canEditReport(selectedReport()!)) {
+      <button (click)="openEditReport(selectedReport())"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-600 text-blue-600 text-sm font-medium hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
+        Editar
+      </button>
+    }
+    @if (selectedReport() && canCancelReport(selectedReport()!)) {
+      <button (click)="askCancelReport(selectedReport())"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-600 text-red-600 text-sm font-medium hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors">
+        Cancelar informe
+      </button>
+    }
+    <button (click)="exportToPdf(selectedReport()!)"
+            class="flex items-center gap-2 px-3 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors"
+            title="Exportar a PDF">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+      PDF
+    </button>
+    <button (click)="exportToExcel(selectedReport()!)"
+            class="flex items-center gap-2 px-3 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors"
+            title="Exportar a Excel">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+      Excel
+    </button>
+  </div>
+</app-modal>
+
+<!-- Modal de edición del informe de recepción -->
+@if (editingReport()) {
+  <app-modal [isOpen]="true" title="Editar informe de recepción"
+             [showConfirm]="false" (closeEvent)="closeEditReport()">
+    <div class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Documento</label>
+        <input [(ngModel)]="editForm.document" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Proveedor</label>
+        <input [(ngModel)]="editForm.supplier" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Entidad</label>
+        <input [(ngModel)]="editForm.entity" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Transportista</label>
+        <input [(ngModel)]="editForm.transportista" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Recepcionado por</label>
+        <input [(ngModel)]="editForm.receivedBy" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="text-sm font-medium text-slate-700 dark:text-slate-300">Productos</label>
+          <button type="button" (click)="addEditProduct()"
+                  class="text-xs px-2 py-1 rounded bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors">
+            + Agregar
+          </button>
+        </div>
+        <div class="border border-slate-200 dark:border-slate-600 rounded-lg overflow-hidden">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              <tr>
+                <th class="px-2 py-1 text-left">Código</th>
+                <th class="px-2 py-1 text-left">Descripción</th>
+                <th class="px-2 py-1 text-right w-20">Cant.</th>
+                <th class="px-2 py-1 text-right w-24">Precio</th>
+                <th class="px-2 py-1 text-right w-24">Importe</th>
+                <th class="w-8"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (p of editForm.products; track $index) {
+                <tr class="border-t border-slate-100 dark:border-slate-700">
+                  <td class="px-1 py-1"><input [(ngModel)]="p.productCode" class="w-full border border-slate-300 dark:border-slate-600 rounded px-1.5 py-1 bg-white dark:bg-slate-700 dark:text-white text-xs" /></td>
+                  <td class="px-1 py-1"><input [(ngModel)]="p.description" class="w-full border border-slate-300 dark:border-slate-600 rounded px-1.5 py-1 bg-white dark:bg-slate-700 dark:text-white text-xs" /></td>
+                  <td class="px-1 py-1"><input type="number" step="0.01" min="0" [(ngModel)]="p.quantity" class="w-full border border-slate-300 dark:border-slate-600 rounded px-1.5 py-1 bg-white dark:bg-slate-700 dark:text-white text-xs text-right" /></td>
+                  <td class="px-1 py-1"><input type="number" step="0.01" min="0" [(ngModel)]="p.unitPrice" class="w-full border border-slate-300 dark:border-slate-600 rounded px-1.5 py-1 bg-white dark:bg-slate-700 dark:text-white text-xs text-right" /></td>
+                  <td class="px-2 py-1 text-right text-slate-700 dark:text-slate-300">{{ (p.quantity * p.unitPrice) | number:'1.2-2' }}</td>
+                  <td class="px-1 py-1 text-center">
+                    <button type="button" (click)="removeEditProduct($index)" class="text-red-500 hover:text-red-700 text-sm font-bold">×</button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+            <tfoot>
+              <tr class="border-t border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300">
+                <td colspan="4" class="px-2 py-1.5 text-right">Total</td>
+                <td class="px-2 py-1.5 text-right">{{ editTotal() | number:'1.2-2' }}</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div modal-actions class="flex gap-2 justify-end">
+      <button (click)="closeEditReport()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Cancelar</button>
+      <button (click)="saveEditReport()" [disabled]="savingReport()"
+              class="px-4 py-2 text-sm rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors">
+        {{ savingReport() ? 'Guardando...' : 'Guardar' }}
+      </button>
+    </div>
+  </app-modal>
+}
+
+<!-- Confirmación de cancelación del informe -->
+@if (cancelTarget(); as r) {
+  <app-modal [isOpen]="true" title="Cancelar informe de recepción"
+             [showConfirm]="false" (closeEvent)="closeCancelReport()">
+    <div class="space-y-3 text-sm text-slate-700 dark:text-slate-300">
+      <p>Se cancelará la recepción <strong>{{ r.document || r.reportNumber }}</strong> del proveedor <strong>{{ r.supplier || r.entity }}</strong>.</p>
+      <p>Se generará una salida por devolución de compra con el concepto <strong>{{ returnConceptFor(r) }}</strong> (según su categoría), lo que descargará el stock, creará el informe de devolución, asentará el comprobante y ajustará la cuenta por pagar.</p>
+    </div>
+    <div modal-actions class="flex gap-2 justify-end">
+      <button (click)="closeCancelReport()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Volver</button>
+      <button (click)="confirmCancelReport()" [disabled]="cancellingReport()"
+              class="px-4 py-2 text-sm rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 disabled:opacity-50 transition-colors">
+        {{ cancellingReport() ? 'Cancelando...' : 'Confirmar cancelación' }}
+      </button>
+    </div>
+  </app-modal>
+}

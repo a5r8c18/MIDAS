@@ -1,0 +1,279 @@
+<app-modal
+  [isOpen]="isOpen"
+  [title]="''"
+  [confirmText]="step === 'select-products' ? 'Registrar Salida' : ''"
+  iconEmoji=""
+  iconBgClass=""
+  confirmButtonClass="bg-red-600 hover:bg-red-700"
+  maxWidthClass="max-w-6xl"
+  (closeEvent)="onClose()"
+  (confirmEvent)="step === 'select-products' ? onConfirm() : null">
+
+  <div class="min-h-[600px]">
+    <!-- Header -->
+    <div class="flex items-center gap-4 pb-4 border-b border-slate-200 mb-6">
+      <button type="button" (click)="onClose()"
+              class="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800 transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+        Cerrar
+      </button>
+      <span class="text-slate-300">/</span>
+      <h1 class="text-lg font-semibold text-slate-800">Nueva Salida de Inventario</h1>
+    </div>
+
+    <!-- Step 1: Select exit type -->
+    @if (step === 'select-type') {
+      <div class="space-y-6">
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
+            <div class="flex items-center gap-3">
+              <div class="w-6 h-6 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shrink-0">1</div>
+              <span class="text-sm font-semibold text-slate-700">Tipo de Movimiento</span>
+            </div>
+          </div>
+          <div class="p-5">
+            <p class="text-sm text-slate-600 mb-4">Seleccione el tipo de salida a registrar:</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              @for (type of exitTypes; track type.code) {
+                <button (click)="selectType(type)"
+                        class="flex items-start gap-3 p-4 border-2 border-slate-200 rounded-xl hover:border-red-300 hover:bg-red-50/50 transition-all text-left group">
+                  <div class="flex-shrink-0 p-2 rounded-lg bg-red-50 text-red-600 group-hover:bg-red-100 transition-colors">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"/>
+                    </svg>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="text-sm font-bold text-slate-800 font-mono">{{ type.code }}</span>
+                      <span class="text-[10px] font-medium px-2 py-0.5 rounded-full border"
+                            [ngClass]="categoryClass(type.category)">
+                        {{ categoryLabel(type.category) }}
+                      </span>
+                    </div>
+                    <p class="text-xs text-slate-600 mt-1">{{ type.description }}</p>
+                  </div>
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Step 2: Select products -->
+    @if (step === 'select-products') {
+      <div class="space-y-6">
+        <form [formGroup]="headerForm">
+          <!-- Type badge -->
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <button type="button" (click)="goBack()"
+                          class="p-1.5 text-slate-500 hover:text-slate-700 hover:bg-slate-200 rounded-lg transition-colors">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+                    </svg>
+                  </button>
+                  @if (selectedType; as type) {
+                    <div class="flex items-center gap-2">
+                      <span class="text-xs font-bold text-slate-800 font-mono bg-slate-100 px-2 py-1 rounded">{{ type.code }}</span>
+                      <span class="text-xs text-slate-600">{{ type.description }}</span>
+                    </div>
+                  }
+                </div>
+                <div class="w-6 h-6 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shrink-0">2</div>
+              </div>
+            </div>
+
+            <div class="p-5 space-y-5">
+              <!-- Warehouse + entity + reason -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="space-y-1.5">
+                  <label class="text-xs font-semibold text-slate-700">Almacén de origen *</label>
+                  <select formControlName="warehouseId"
+                          (change)="onWarehouseChange($event)"
+                          class="w-full px-3 py-2.5 bg-slate-50 border-2 border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition-all">
+                    <option value="">Seleccionar almacén...</option>
+                    @for (wh of warehouses; track wh.id) {
+                      <option [value]="wh.id">{{ wh.name }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-xs font-semibold text-slate-700">Entidad destino</label>
+                  <input type="text" [(ngModel)]="entity" [ngModelOptions]="{standalone: true}"
+                         placeholder="Ej: Dpto. Producción"
+                         class="w-full px-3 py-2.5 bg-slate-50 border-2 border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition-all"/>
+                </div>
+                <div class="space-y-1.5">
+                  <label class="text-xs font-semibold text-slate-700">Motivo / Observación</label>
+                  <input type="text" [(ngModel)]="reason" [ngModelOptions]="{standalone: true}"
+                         placeholder="Motivo de salida..."
+                         class="w-full px-3 py-2.5 bg-slate-50 border-2 border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition-all"/>
+                </div>
+              </div>
+
+              <!-- Cuentas contables (opcional) -->
+              <div class="grid grid-cols-2 gap-4">
+                <app-account-selector
+                  label="Cuenta de Débito (opcional)"
+                  placeholder="Buscar cuenta de débito..."
+                  [accountType]="getDebitAccountType()"
+                  (accountSelected)="onDebitAccountSelected($event)">
+                </app-account-selector>
+                <app-account-selector
+                  label="Cuenta de Crédito (opcional)"
+                  placeholder="Buscar cuenta de crédito..."
+                  [accountType]="getCreditAccountType()"
+                  (accountSelected)="onCreditAccountSelected($event)">
+                </app-account-selector>
+              </div>
+            </div>
+          </div>
+
+          <!-- Stock available -->
+          @if (headerForm.get('warehouseId')?.value) {
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div class="bg-slate-50 px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700">Stock disponible</span>
+                <input type="text"
+                       [(ngModel)]="stockSearch" [ngModelOptions]="{standalone: true}"
+                       (ngModelChange)="filterStock()"
+                       placeholder="Buscar producto..."
+                       class="px-3 py-1.5 text-xs bg-white border-2 border-slate-200 rounded-lg w-64 focus:outline-none focus:ring-2 focus:ring-red-400 focus:border-transparent"/>
+              </div>
+
+              @if (isLoadingStock()) {
+                <div class="flex items-center justify-center py-12 text-slate-400">
+                  <svg class="w-5 h-5 animate-spin mr-2" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+                  </svg>
+                  <span class="text-xs">Cargando stock...</span>
+                </div>
+              } @else {
+                <div class="max-h-[200px] overflow-y-auto divide-y divide-slate-100">
+                  @for (product of filteredStock(); track product.productCode) {
+                    <div class="flex items-center px-5 py-3 hover:bg-slate-50/80 transition-colors"
+                         [class.opacity-50]="isAlreadyAdded(product.productCode)">
+                      <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium text-slate-800 truncate">{{ product.productName }}</p>
+                        <p class="text-xs text-slate-500 font-mono">{{ product.productCode }} · {{ product.productUnit }}</p>
+                      </div>
+                      <div class="flex items-center gap-4">
+                        <span class="text-xs font-semibold text-slate-700">Stock: {{ product.stock }}</span>
+                        <span class="text-xs text-slate-500">{{ formatCurrency(product.unitPrice) }}/u</span>
+                        <button (click)="addProduct(product)"
+                                [disabled]="isAlreadyAdded(product.productCode)"
+                                class="p-2 bg-red-50 text-red-600 rounded-lg border-2 border-red-200 hover:bg-red-100 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
+                          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  } @empty {
+                    <div class="py-8 text-center text-xs text-slate-400">
+                      @if (stockSearch) {
+                        No se encontraron productos que coincidan
+                      } @else {
+                        No hay productos con stock en este almacén
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+
+          <!-- Selected items table -->
+          @if (exitItems().length > 0) {
+            <div class="bg-white rounded-xl border-2 border-red-200 shadow-sm overflow-hidden">
+              <div class="bg-red-50 px-5 py-3 border-b border-red-200 flex items-center justify-between">
+                <span class="text-xs font-semibold text-red-800">Productos a dar salida ({{ totalItems }})</span>
+                <span class="text-xs font-bold text-red-700">Total: {{ formatCurrency(totalAmount) }}</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full">
+                  <thead class="bg-red-50/50">
+                    <tr>
+                      <th class="px-4 py-2.5 text-left text-[11px] font-semibold text-red-700 uppercase">Producto</th>
+                      <th class="px-4 py-2.5 text-center text-[11px] font-semibold text-red-700 uppercase">Stock</th>
+                      <th class="px-4 py-2.5 text-center text-[11px] font-semibold text-red-700 uppercase">Cantidad</th>
+                      <th class="px-4 py-2.5 text-right text-[11px] font-semibold text-red-700 uppercase">P. Unit.</th>
+                      <th class="px-4 py-2.5 text-right text-[11px] font-semibold text-red-700 uppercase">Importe</th>
+                      @if (isCostCenterExit) {
+                        <th class="px-4 py-2.5 text-left text-[11px] font-semibold text-red-700 uppercase">Elem. Gasto</th>
+                      }
+                      <th class="px-4 py-2.5 text-center text-[11px] font-semibold text-red-700 uppercase w-12"></th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-red-100">
+                    @for (item of exitItems(); track item.productCode; let i = $index) {
+                      <tr class="hover:bg-red-50/30">
+                        <td class="px-4 py-2.5">
+                          <p class="text-sm font-medium text-slate-800">{{ item.productName }}</p>
+                          <p class="text-[11px] text-slate-500 font-mono">{{ item.productCode }} · {{ item.unit }}</p>
+                        </td>
+                        <td class="px-4 py-2.5 text-center">
+                          <span class="text-sm text-slate-600">{{ item.stock }}</span>
+                        </td>
+                        <td class="px-4 py-2.5 text-center">
+                          <input type="number"
+                                 [ngModel]="item.quantity"
+                                 (ngModelChange)="updateQuantity(i, $event)"
+                                 [min]="1"
+                                 [max]="item.stock"
+                                 class="w-20 px-2 py-1.5 text-sm text-center border-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-400"
+                                 [class.border-red-400]="item.quantity > item.stock"
+                                 [class.border-slate-300]="item.quantity <= item.stock"/>
+                          @if (item.quantity > item.stock) {
+                            <p class="text-[10px] text-red-500 mt-1">Excede stock</p>
+                          }
+                        </td>
+                        <td class="px-4 py-2.5 text-right">
+                          <span class="text-sm text-slate-700">{{ formatCurrency(item.unitPrice) }}</span>
+                        </td>
+                        <td class="px-4 py-2.5 text-right">
+                          <span class="text-sm font-semibold text-slate-800">{{ formatCurrency(item.quantity * item.unitPrice) }}</span>
+                        </td>
+                        @if (isCostCenterExit) {
+                          <td class="px-4 py-2.5">
+                            <select [ngModel]="item.expenseElement"
+                                    (ngModelChange)="updateExpenseElement(i, $event)"
+                                    class="w-full px-2 py-1.5 text-[11px] border-2 border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-400">
+                              <option value="">Seleccionar...</option>
+                              @for (el of expenseElements; track el.code) {
+                                <option [value]="el.code">{{ el.code }} - {{ el.label }}</option>
+                              }
+                            </select>
+                          </td>
+                        }
+                        <td class="px-4 py-2.5 text-center">
+                          <button (click)="removeProduct(i)"
+                                  class="p-1.5 text-red-500 hover:bg-red-100 rounded-lg transition-colors">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                            </svg>
+                          </button>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          }
+
+          <!-- Validation message -->
+          @if (headerForm.get('warehouseId')?.value && exitItems().length === 0) {
+            <p class="text-sm text-slate-400 text-center py-4">Agregue productos desde el stock disponible para registrar la salida</p>
+          }
+        </form>
+      </div>
+    }
+  </div>
+</app-modal>

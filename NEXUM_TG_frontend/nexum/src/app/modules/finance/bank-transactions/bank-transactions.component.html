@@ -1,0 +1,919 @@
+<div class="p-6 space-y-5">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">{{ pageTitle }}</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Comprobantes de {{ isIncome ? 'ingresos' : 'egresos' }} bancarios</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      @if (hasOpeningEntries()) {
+        <button (click)="generateOpeningVouchers()" [disabled]="generatingOpening()"
+                title="Genera en Contabilidad el comprobante de las Cargas Iniciales que aún no lo tienen"
+                class="inline-flex items-center gap-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors text-sm font-medium shadow-sm disabled:opacity-50">
+          {{ generatingOpening() ? 'Contabilizando...' : 'Contabilizar Cargas Iniciales' }}
+        </button>
+      }
+      <!-- Los anticipos se registran desde Banco o Caja; aquí solo se liquidan. -->
+      @if (!fixedConcept) {
+        <button (click)="openModal()" class="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          Nuevo Comprobante de {{ isIncome ? 'ingreso' : 'egreso' }}
+        </button>
+      }
+    </div>
+  </div>
+
+  @if (toast()) {
+    <div class="fixed bottom-4 right-4 z-50">
+      <div [class]="toast()!.type === 'success' ? 'bg-green-500' : 'bg-red-500'" class="text-white px-4 py-3 rounded-lg shadow-lg text-sm flex items-center gap-2">
+        <span>{{ toast()!.message }}</span>
+      </div>
+    </div>
+  }
+
+  <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+    <div class="p-4 border-b border-slate-200 dark:border-slate-700">
+      <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Comprobantes registrados</h2>
+    </div>
+    @if (isLoading()) {
+      <div class="flex items-center justify-center py-12 text-slate-500 text-sm">Cargando...</div>
+    } @else {
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-900/50">
+            <tr>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Número</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Tipo de comprobante</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Fecha</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Cuenta</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Descripción</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Contrapartida</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Monto</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            @for (tx of transactions(); track tx.id) {
+              <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                <td class="px-4 py-3 dark:text-slate-300 font-mono">
+                  {{ tx.transactionNumber }}
+                  @if (isCancelled(tx)) {
+                    <span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 align-middle">Anulado</span>
+                  }
+                  @if (isAdvanceTx(tx) && !isCancelled(tx)) {
+                    @if (advancePending(tx) <= 0.009) {
+                      <span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300 align-middle">Liquidado</span>
+                    } @else if (hasAdvanceApplied(tx)) {
+                      <span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 align-middle">Parcial</span>
+                    }
+                  }
+                </td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ tx.transactionCode || '-' }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ tx.transactionDate }}</td>
+                <td class="px-4 py-3 dark:text-slate-300 font-mono">{{ tx.bankAccount?.accountNumber || '-' }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ tx.description }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ counterpartyDisplayLabel(tx) }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300 font-semibold" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(tx.amount) }}</td>
+                <td class="px-4 py-3 text-center">
+                  <div class="inline-flex items-center justify-center gap-2">
+                    <button (click)="openViewTx(tx)" title="Ver detalle" class="text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                    </button>
+                    @if (canEditTx(tx)) {
+                      <button (click)="openEditModal(tx)" title="Editar" class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                      </button>
+                    }
+                    @if (canCancelTx(tx)) {
+                      <button (click)="cancelTransaction(tx)" title="Anular" class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 p-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                      </button>
+                    }
+                    @if (canLiquidateAdvance(tx)) {
+                      <button (click)="openAdvanceModal(tx)" title="Liquidar anticipo contra una obligación del tercero" class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300 p-1 rounded hover:bg-green-50 dark:hover:bg-green-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+                      </button>
+                    }
+                    @if (canRestoreTx(tx)) {
+                      <button (click)="restoreAnnulment(tx)" title="Anular cancelación" class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300 p-1 rounded hover:bg-amber-50 dark:hover:bg-amber-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 14l-4-4 4-4m-4 4h11a4 4 0 010 8h-1"/></svg>
+                      </button>
+                    }
+                    @if (!canEditTx(tx) && !canCancelTx(tx) && !canRestoreTx(tx)) {
+                      <span [title]="moduleSourceHint(tx)" class="text-slate-400 dark:text-slate-500 p-1 cursor-not-allowed">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 10V7a4 4 0 00-8 0v3m-2 0h12a1 1 0 011 1v8a1 1 0 01-1 1H6a1 1 0 01-1-1v-8a1 1 0 011-1z"/></svg>
+                      </span>
+                    }
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400 text-sm">No hay comprobantes registrados</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  <!-- Modal nuevo comprobante -->
+  @if (isModalOpen()) {
+    <app-modal [isOpen]="isModalOpen()" [title]="(editingTx() ? 'Editar' : 'Nuevo') + ' ' + typeLabel" [confirmText]="saving() ? 'Guardando...' : (editingTx() ? 'Guardar' : 'Registrar')" (closeEvent)="closeModal()" (confirmEvent)="submit()">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+        <!-- Tipo de comprobante -->
+        <div class="sm:col-span-2">
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo de comprobante *</label>
+          <select [(ngModel)]="form.voucherType" (ngModelChange)="onVoucherTypeChange()"
+                  class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="">Seleccionar tipo de comprobante</option>
+            @for (vt of voucherTypes; track vt) {
+              <option [value]="vt">{{ vt }}</option>
+            }
+          </select>
+        </div>
+
+        <!-- CARGA INICIAL: Cuenta contable del nomenclador -->
+        @if (isOpeningEntry) {
+          <ng-container *ngTemplateOutlet="bankAccountField"></ng-container>
+          <div class="relative sm:col-span-2">
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Contrapartida*</label>
+            <input [(ngModel)]="accountQuery" name="counterpartyAccount"
+                   (focus)="accountDrop.set(true)" (blur)="onAccountBlur()"
+                   placeholder="Filtrar cuenta o subcuenta..." autocomplete="off"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            @if (accountDrop()) {
+              <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                @for (opt of filteredAccountOptions(accountQuery); track opt.value) {
+                  <button type="button" (mousedown)="selectCounterpartyAccount(opt.value)"
+                          class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors"
+                          [class.pl-6]="opt.isSub"
+                          [class.font-semibold]="!opt.isSub"
+                          [class.text-slate-900]="!opt.isSub"
+                          [class.dark:text-white]="!opt.isSub"
+                          [class.text-slate-600]="opt.isSub"
+                          [class.dark:text-slate-300]="opt.isSub">
+                    {{ opt.label }}
+                  </button>
+                } @empty {
+                  <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin resultados</div>
+                }
+              </div>
+            }
+          </div>
+        }
+
+        <!-- Concepto 27 (Pagos anticipados): cuenta deudora del nomenclador -->
+
+        <!-- OTROS COMPROBANTES: Concepto de contrapartida -->
+        @if (!isOpeningEntry) {
+                    <div class="sm:col-span-2">
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Concepto de contrapartida *</label>
+            <select [(ngModel)]="form.counterpartConceptCode" name="counterpartConceptCode" (ngModelChange)="onConceptChange()"
+                    class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="">Seleccionar concepto</option>
+              @for (c of conceptOptions(); track c.code) {
+                <option [value]="c.code">{{ c.code }} — {{ c.name }}</option>
+              }
+            </select>
+            @if (selectedConcept; as concept) {
+              @if (concept.description) {
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ concept.description }}</p>
+              }
+            }
+          </div>
+
+          <!-- Concepto 27 (Pagos anticipados): cuenta deudora fija 146 + subcuenta -->
+          @if (isAdvancePayment) {
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta deudora *</label>
+              <input value="146" readonly
+                     class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Subcuenta de la 146{{ advanceDebitSubOptions().length ? ' *' : '' }}
+              </label>
+              <select [(ngModel)]="form.advanceDebitSubaccount" name="advanceDebitSubaccount"
+                      [disabled]="!advanceDebitSubOptions().length"
+                      class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60">
+                <option value="">
+                  @if (advanceDebitSubOptions().length) {
+                    Seleccionar subcuenta
+                  } @else {
+                    146 (sin subcuenta)
+                  }
+                </option>
+                @for (o of advanceDebitSubOptions(); track o.value) {
+                  <option [value]="o.value">{{ o.label }}</option>
+                }
+              </select>
+            </div>
+          }
+
+          <!-- Concepto 24 (Depósito de efectivo): fondo que entrega el efectivo -->
+          @if (isCashDeposit) {
+            <div class="sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fondo de caja origen *</label>
+              <select [(ngModel)]="form.cashRegisterId" name="cashRegisterId"
+                      [disabled]="!!editingTx()?.cashRegisterId"
+                      class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60">
+                <option value="">Seleccionar fondo</option>
+                @for (r of depositFundOptions(); track r.id) {
+                  <option [value]="r.id">{{ r.registerCode }} — {{ r.registerName }} (saldo {{ r.currentBalance | number:'1.2-2' }})</option>
+                }
+              </select>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Se genera el comprobante de egreso en Caja por el efectivo depositado.
+                @if (editingTx()?.cashRegisterId) { El fondo origen no se puede cambiar. }
+              </p>
+            </div>
+          }
+
+          <!-- Cliente (en Otros cobros el tercero también puede ser un trabajador) -->
+          @if (selectedConcept?.requiresCustomer) {
+            <div class="relative sm:col-span-2 min-w-0">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ counterpartyLabel() }}{{ counterpartyRequired() ? ' *' : '' }}</label>
+              @if (isOtrosCobros) {
+                <div class="grid grid-cols-2 mb-2 w-full rounded-lg border border-slate-300 dark:border-slate-600 overflow-hidden divide-x divide-slate-300 dark:divide-slate-600">
+                  <button type="button" (click)="setThirdPartyType('customer')"
+                          [class]="(thirdPartyType === 'customer'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-600')
+                            + ' w-full min-w-0 truncate px-2 py-1.5 text-xs font-medium transition-colors'">
+                    Cliente
+                  </button>
+                  <button type="button" (click)="setThirdPartyType('employee')"
+                          [class]="(thirdPartyType === 'employee'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-600')
+                            + ' w-full min-w-0 truncate px-2 py-1.5 text-xs font-medium transition-colors'">
+                    Trabajador
+                  </button>
+                </div>
+              }
+              @if (isOtrosCobros && thirdPartyType === 'employee') {
+                <input [ngModel]="employeeQuery" (ngModelChange)="employeeQuery = $event; onEmployeeInput($event)" name="employeeName"
+                       (focus)="employeeDrop.set(true)" (blur)="onEmployeeBlur()"
+                       placeholder="Filtrar trabajador" autocomplete="off"
+                       class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                @if (employeeDrop()) {
+                  <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                    @for (e of filteredEmployees(employeeQuery); track e.id) {
+                      <button type="button" (mousedown)="selectEmployee(e)"
+                              class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                        {{ employeeName(e) }}
+                        @if (e.employeeCode) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ e.employeeCode }}</span> }
+                      </button>
+                    }
+                    @if (!filteredEmployees(employeeQuery).length) {
+                      <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin trabajadores que coincidan</div>
+                    }
+                  </div>
+                }
+              } @else {
+              <input [(ngModel)]="customerQuery" name="customerName" (focus)="customerDrop.set(true)" (blur)="onCustomerBlur()"
+                     placeholder="Filtrar o crear cliente/entidad" autocomplete="off"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              @if (customerDrop()) {
+                <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                  @for (c of filteredCustomers(customerQuery); track c.id) {
+                    <button type="button" (mousedown)="selectCustomer(c)"
+                            class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                      {{ c.name }}
+                      @if (c.taxId) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ c.taxId }}</span> }
+                    </button>
+                  }
+                  @if (customerQuery.trim() && !filteredCustomers(customerQuery).some(c => c.name.toLowerCase() === customerQuery.trim().toLowerCase())) {
+                    <button type="button" (mousedown)="createCustomerInline()"
+                            class="w-full text-left px-3 py-2 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors font-medium">
+                      + Crear "{{ customerQuery.trim() }}"
+                    </button>
+                  }
+                  @if (!filteredCustomers(customerQuery).length && !customerQuery.trim()) {
+                    <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin clientes registrados</div>
+                  }
+                </div>
+              }
+              }
+            </div>
+          }
+
+          <!-- Obligación de cobro (concepto 20 en ingresos, creación y edición) -->
+          @if (isReceivableSettlement) {
+            <div class="sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Obligación de cobro {{ editingTx() ? 'vinculada' : 'a liquidar' }} *
+              </label>
+              <div class="flex items-stretch gap-2">
+                <div class="flex-1 min-w-0 flex items-center gap-2 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/40 text-sm">
+                  @if (selectedReceivable; as rec) {
+                    <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ rec.arNumber }}</span>
+                    @if (rec.invoiceNumber) {
+                      <span class="text-slate-500 dark:text-slate-400 truncate">· Fact. {{ rec.invoiceNumber }}</span>
+                    }
+                    <span class="ml-auto font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">{{ formatCurrency(rec.balanceAmount) }}</span>
+                    <button type="button" (click)="clearSelectedReceivable()" title="Quitar obligación"
+                            class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                  } @else {
+                    <span class="text-slate-400 dark:text-slate-500">Ninguna obligación seleccionada</span>
+                  }
+                </div>
+                <button type="button" (click)="openReceivablesModal()" title="Buscar obligaciones de cobro del cliente"
+                        class="shrink-0 inline-flex items-center justify-center w-10 rounded-lg border border-blue-600 bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-sm">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
+                  </svg>
+                </button>
+              </div>
+
+              @if (selectedReceivable && remainingAfterPayment() > 0.009) {
+                <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                  Cobro parcial: tras este cobro la obligación quedará con un saldo pendiente de
+                  <span class="font-semibold">{{ formatCurrency(remainingAfterPayment()) }}</span>.
+                </p>
+              }
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                @if (editingTx()) {
+                  Si cambias o quitas la obligación, el pago anterior se revierte y la factura vuelve a su estado anterior.
+                } @else {
+                  La obligación seleccionada se liquidará automáticamente al guardar el comprobante.
+                }
+              </p>
+            </div>
+          }
+
+          <!-- Proveedor -->
+          @if (selectedConcept?.requiresSupplier) {
+            <div class="relative sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ counterpartyLabel() }} *</label>
+              <input [ngModel]="supplierQuery" (ngModelChange)="supplierQuery = $event; onSupplierInput($event)" name="supplierName"
+                     (focus)="supplierDrop.set(true)" (blur)="onSupplierBlur()"
+                     placeholder="Filtrar o crear proveedor" autocomplete="off"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              @if (supplierDrop()) {
+                <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                  @for (s of filteredSuppliers(supplierQuery); track s.id) {
+                    <button type="button" (mousedown)="selectSupplier(s)"
+                            class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                      {{ supplierName(s) }}
+                      @if (s.nit) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ s.nit }}</span> }
+                    </button>
+                  }
+                  @if (supplierQuery.trim() && !supplierExists(supplierQuery)) {
+                    <button type="button" (mousedown)="createSupplierInline()"
+                            class="w-full text-left px-3 py-2 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors font-medium">
+                      + Crear "{{ supplierQuery.trim() }}"
+                    </button>
+                  }
+                  @if (!filteredSuppliers(supplierQuery).length && !supplierQuery.trim()) {
+                    <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin proveedores registrados</div>
+                  }
+                </div>
+              }
+            </div>
+          }
+
+          <!-- Obligación de pago (concepto 21 en egresos, creación y edición) -->
+          @if (isPayableSettlement) {
+            <div class="sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Obligación de pago {{ editingTx() ? 'vinculada' : 'a liquidar' }} *
+              </label>
+              <div class="flex items-stretch gap-2">
+                <div class="flex-1 min-w-0 flex items-center gap-2 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/40 text-sm">
+                  @if (selectedPayable; as ap) {
+                    <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ ap.apNumber }}</span>
+                    @if (ap.invoiceNumber || ap.purchaseNumber) {
+                      <span class="text-slate-500 dark:text-slate-400 truncate">· {{ ap.invoiceNumber || ap.purchaseNumber }}</span>
+                    }
+                    <span class="ml-auto font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">{{ formatCurrency(ap.balanceAmount) }}</span>
+                    <button type="button" (click)="clearSelectedPayable()" title="Quitar obligación"
+                            class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                  } @else {
+                    <span class="text-slate-400 dark:text-slate-500">Ninguna obligación seleccionada</span>
+                  }
+                </div>
+                <button type="button" (click)="openPayablesModal()" title="Buscar obligaciones de pago del proveedor"
+                        class="shrink-0 inline-flex items-center justify-center w-10 rounded-lg border border-blue-600 bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-sm">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
+                  </svg>
+                </button>
+              </div>
+
+              @if (selectedPayable && payableRemaining() > 0.009) {
+                <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                  Pago parcial: tras este pago la obligación quedará con un saldo pendiente de
+                  <span class="font-semibold">{{ formatCurrency(payableRemaining()) }}</span>.
+                </p>
+              }
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                @if (editingTx()) {
+                  Si cambias o quitas la obligación, el pago anterior se revierte.
+                } @else {
+                  La obligación seleccionada se liquidará automáticamente al guardar el comprobante.
+                }
+              </p>
+            </div>
+          }
+
+
+          <!-- Trabajador -->
+          @if (selectedConcept?.requiresEmployee) {
+            <div class="relative sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ counterpartyLabel() }} *</label>
+              <input [ngModel]="employeeQuery" (ngModelChange)="employeeQuery = $event; onEmployeeInput($event)" name="employeeName"
+                     (focus)="employeeDrop.set(true)" (blur)="onEmployeeBlur()"
+                     placeholder="Filtrar trabajador" autocomplete="off"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              @if (employeeDrop()) {
+                <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                  @for (e of filteredEmployees(employeeQuery); track e.id) {
+                    <button type="button" (mousedown)="selectEmployee(e)"
+                            class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                      {{ employeeName(e) }}
+                      @if (e.employeeCode) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ e.employeeCode }}</span> }
+                    </button>
+                  }
+                  @if (!filteredEmployees(employeeQuery).length) {
+                    <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin trabajadores que coincidan</div>
+                  }
+                </div>
+              }
+            </div>
+          }
+
+          <!-- Conceptos con cuenta de ingreso del nomenclador (19 con comisión, 22 y 23 sin ella) -->
+          @if (isIncomeAccountConcept) {
+            <div class="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/40 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div class="relative flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de ingreso *</label>
+                @if (isFixedIncomeAccount) {
+                  <!-- Conceptos 19 (900) y 33 (920): la cuenta queda fijada, solo se elige subcuenta -->
+                  <input [value]="fixedIncomeAccountCode" readonly
+                         class="mt-auto w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+                } @else {
+                <input [(ngModel)]="incomeAccountQuery" name="incomeAccountQuery"
+                       (focus)="incomeAccountDrop.set(true)" (blur)="onIncomeAccountBlur()"
+                       placeholder="Filtrar cuenta de ingreso" autocomplete="off"
+                       class="mt-auto w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                @if (incomeAccountDrop()) {
+                  <div class="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                    @for (o of incomeAccountOptions(); track o.value) {
+                      <button type="button" (mousedown)="selectIncomeAccount(o.value)"
+                              class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white"
+                              [class.pl-6]="o.isSub">
+                        {{ o.label }}
+                      </button>
+                    }
+                    @if (!incomeAccountOptions().length) {
+                      <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin cuentas de ingreso en el nomenclador</div>
+                    }
+                  </div>
+                }
+                }
+              </div>
+              <div class="flex flex-col">
+  <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+    Subcuenta{{ form.incomeAccount ? ' de la ' + form.incomeAccount : '' }}{{ incomeSubaccountOptions().length ? ' *' : '' }}
+  </label>
+  <select [(ngModel)]="form.incomeSubaccount" name="incomeSubaccount" [disabled]="!form.incomeAccount"
+          class="mt-auto w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60">
+    <option value="">
+      @if (!form.incomeAccount) {
+        Seleccione la cuenta de ingreso
+      } @else if (incomeSubaccountOptions().length) {
+        Seleccionar subcuenta
+      } @else {
+        {{ form.incomeAccount }} (sin subcuenta)
+      }
+    </option>
+    @for (o of incomeSubaccountOptions(); track o.value) {
+      <option [value]="o.value">{{ o.label }}</option>
+    }
+  </select>
+</div>
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Importe del ingreso *</label>
+                <input type="number" step="0.01" min="0" [(ngModel)]="form.incomeAmount" name="incomeAmount"
+                       class="mt-auto w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              @if (isOnlinePayment) {
+              <div class="relative flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de gasto (comisión) *</label>
+                <!-- Concepto 19: la cuenta de gasto queda fijada en la 835 -->
+                <input value="835" readonly
+                       class="mt-auto w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+              </div>
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Subcuenta de la 835</label>
+                <select [(ngModel)]="form.feeSubaccount" name="feeSubaccount"
+                        class="mt-auto w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  @if (!feeSubaccountOptions().length) {
+                    <option value="">835 (sin subcuenta)</option>
+                  }
+                  @for (o of feeSubaccountOptions(); track o.value) {
+                    <option [value]="o.value">{{ o.label }}</option>
+                  }
+                </select>
+              </div>
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Comisión bancaria *</label>
+                <input type="number" step="0.01" min="0" [(ngModel)]="form.feeAmount" name="feeAmount"
+                       class="mt-auto w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              }
+              <p class="sm:col-span-2 text-xs text-slate-500 dark:text-slate-400">
+                @if (isOnlinePayment) {
+                  Al banco ingresa el neto: ingreso menos comisión. El asiento debita la cuenta del banco y
+                  la comisión, y acredita la cuenta de ingreso por el importe total.
+                } @else {
+                  El asiento debita la cuenta del banco y acredita la cuenta de ingreso seleccionada.
+                }
+              </p>
+            </div>
+          }
+        }
+
+        <!-- Referencia -->
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Referencia</label>
+          <input [(ngModel)]="form.referenceNumber" name="referenceNumber" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <!-- N° Comprobante -->
+        @if (showTransferFields()) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">N° Comprobante</label>
+            <input [value]="voucherNumberPreview()" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm text-slate-500 dark:text-slate-400 font-mono" />
+          </div>
+        }
+
+        <!-- Cuenta bancaria (en Carga Inicial se muestra antes de la contrapartida) -->
+        @if (!isOpeningEntry) {
+          <ng-container *ngTemplateOutlet="bankAccountField"></ng-container>
+        }
+
+        <!-- Monto: con cuenta de ingreso es el neto calculado (ingreso - comisión) -->
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+            {{ isOnlinePayment ? 'Monto neto al banco' : 'Monto' }} *
+          </label>
+          @if (isIncomeAccountConcept) {
+            <input [value]="formatCurrency(onlineNetAmount)" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm text-slate-500 dark:text-slate-400" />
+          } @else {
+            <input type="number" step="0.01" [(ngModel)]="form.amount" name="amount" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          }
+        </div>
+
+        <!-- Tasa y Monto CUP -->
+        @if (showExchangeFields()) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tasa{{ isOpeningEntry ? ' *' : '' }}</label>
+            <input type="number" step="0.0001" [(ngModel)]="form.exchangeRate" name="exchangeRate" [disabled]="!isUsdAccount()" placeholder="Solo para cuentas USD"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:bg-slate-50 dark:disabled:bg-slate-900/50" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Monto CUP</label>
+            <input [value]="formatCurrency(montoCup())" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm text-slate-500 dark:text-slate-400" />
+          </div>
+        }
+
+        <!-- Concepto 26 (Cobros anticipados): la cuenta acreedora queda fijada en la 430 -->
+        @if (isAdvanceCollection) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta acreedora *</label>
+            <input value="430" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Subcuenta de la 430</label>
+            <select [(ngModel)]="form.incomeSubaccount" name="advanceSubaccount"
+                    class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="">430 (sin subcuenta)</option>
+              @for (o of advanceSubOptions(); track o.value) {
+                <option [value]="o.value">{{ o.label }}</option>
+              }
+            </select>
+          </div>
+        }
+
+        <!-- Fecha -->
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha *</label>
+          <input type="date" [(ngModel)]="form.transactionDate" name="transactionDate" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <!-- Contabilizado por -->
+        @if (showTransferFields()) {
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Contabilizado por</label>
+            <input [value]="contabilizadoPor()" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm text-slate-500 dark:text-slate-400" />
+          </div>
+        }
+
+        <!-- Comentario -->
+        <div class="sm:col-span-2">
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Comentario *</label>
+          <textarea [(ngModel)]="form.notes" name="notes" rows="2" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+        </div>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal de selección de obligaciones de cobro -->
+  @if (receivablesModalOpen()) {
+    <app-modal [isOpen]="receivablesModalOpen()" [title]="'Obligaciones de cobro · ' + form.counterpartyName"
+               maxWidthClass="max-w-4xl" [showConfirm]="false" (closeEvent)="closeReceivablesModal()">
+      <div class="space-y-3">
+        <div class="relative">
+          <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
+          <input [(ngModel)]="receivableFilter" name="receivableFilter" placeholder="Filtrar por número o factura..." autocomplete="off"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg pl-9 pr-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        @if (loadingReceivables()) {
+          <div class="py-10 text-center text-sm text-slate-500 dark:text-slate-400">Cargando obligaciones...</div>
+        } @else {
+          <div class="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 dark:bg-slate-900/50">
+                <tr>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Número</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Factura</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Vencimiento</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Importe</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Cobrado</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+                  <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+                  <th class="px-3 py-2"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                @for (rec of filteredReceivables(); track rec.id) {
+                  <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
+                      [class.bg-blue-50]="rec.id === selectedReceivableId()"
+                      (click)="selectReceivable(rec)">
+                    <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ rec.arNumber }}</td>
+                    <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ rec.invoiceNumber || '—' }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap" [class]="isReceivableOverdue(rec) ? 'text-red-600 dark:text-red-400' : 'text-slate-600 dark:text-slate-300'">{{ rec.dueDate || '—' }}</td>
+                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ formatCurrency(rec.originalAmount) }}</td>
+                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ formatCurrency(rec.paidAmount) }}</td>
+                    <td class="px-3 py-2 text-right font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">{{ formatCurrency(rec.balanceAmount) }}</td>
+                    <td class="px-3 py-2 text-center">
+                      <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium" [class]="receivableStatus(rec).css">{{ receivableStatus(rec).label }}</span>
+                    </td>
+                    <td class="px-3 py-2 text-right">
+                      @if (rec.id === selectedReceivableId()) {
+                        <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                      } @else {
+                        <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="8" class="px-3 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                      {{ receivables().length ? 'Ninguna obligación coincide con el filtro.' : 'El cliente no tiene obligaciones de cobro pendientes.' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal de selección de obligaciones de pago -->
+  @if (payablesModalOpen()) {
+    <app-modal [isOpen]="payablesModalOpen()" [title]="'Obligaciones de pago · ' + form.counterpartyName"
+               maxWidthClass="max-w-4xl" [showConfirm]="false" (closeEvent)="closePayablesModal()">
+      <div class="space-y-3">
+        <div class="relative">
+          <svg class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
+          <input [(ngModel)]="payableFilter" name="payableFilter" placeholder="Filtrar por número o factura..." autocomplete="off"
+                 class="w-full border border-slate-300 dark:border-slate-600 rounded-lg pl-9 pr-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        @if (loadingPayables()) {
+          <div class="py-10 text-center text-sm text-slate-500 dark:text-slate-400">Cargando obligaciones...</div>
+        } @else {
+          <div class="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 dark:bg-slate-900/50">
+                <tr>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Número</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Factura/Compra</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Vencimiento</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Importe</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Pagado</th>
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+                  <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+                  <th class="px-3 py-2"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                @for (ap of filteredPayables(); track ap.id) {
+                  <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
+                      [class.bg-blue-50]="ap.id === selectedPayableId()"
+                      (click)="selectPayable(ap)">
+                    <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ ap.apNumber }}</td>
+                    <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ ap.invoiceNumber || ap.purchaseNumber || '—' }}</td>
+                    <td class="px-3 py-2 whitespace-nowrap text-slate-600 dark:text-slate-300">{{ ap.dueDate || '—' }}</td>
+                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ formatCurrency(ap.originalAmount) }}</td>
+                    <td class="px-3 py-2 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ formatCurrency(ap.paidAmount) }}</td>
+                    <td class="px-3 py-2 text-right font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">{{ formatCurrency(ap.balanceAmount) }}</td>
+                    <td class="px-3 py-2 text-center">
+                      <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium" [class]="payableStatus(ap).css">{{ payableStatus(ap).label }}</span>
+                    </td>
+                    <td class="px-3 py-2 text-right">
+                      @if (ap.id === selectedPayableId()) {
+                        <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                      } @else {
+                        <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="8" class="px-3 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                      {{ payables().length ? 'Ninguna obligación coincide con el filtro.' : 'El proveedor no tiene obligaciones de pago pendientes.' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal de liquidación de anticipo -->
+  @if (advanceModalOpen(); as advOpen) {
+    <app-modal [isOpen]="true" [title]="'Liquidar anticipo · ' + (advanceTx()?.transactionNumber || '')"
+               maxWidthClass="max-w-4xl" [confirmText]="applyingAdvance() ? 'Aplicando...' : 'Aplicar'"
+               (closeEvent)="closeAdvanceModal()" (confirmEvent)="applyAdvance()">
+      @if (advanceTx(); as atx) {
+        <div class="space-y-4">
+          <div class="grid grid-cols-3 gap-3 text-sm">
+            <div><span class="text-slate-500 dark:text-slate-400">Tercero:</span> <span class="font-medium text-slate-900 dark:text-white">{{ atx.counterpartyName || '—' }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Importe:</span> <span class="font-medium text-slate-900 dark:text-white">{{ formatCurrency(atx.amount) }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Pendiente:</span> <span class="font-semibold text-green-600 dark:text-green-400">{{ formatCurrency(advancePending(atx)) }}</span></div>
+          </div>
+
+          <div>
+            <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
+              Obligaciones de {{ atx.counterpartConceptCode === '26' ? 'cobro del cliente' : 'pago del proveedor' }}
+            </h3>
+            @if (loadingAdvanceData()) {
+              <div class="py-8 text-center text-sm text-slate-500 dark:text-slate-400">Cargando obligaciones...</div>
+            } @else {
+              <div class="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg max-h-64 overflow-y-auto">
+                <table class="w-full text-sm">
+                  <thead class="bg-slate-50 dark:bg-slate-900/50 sticky top-0">
+                    <tr>
+                      <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Número</th>
+                      <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Documento</th>
+                      <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+                      <th class="px-3 py-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                    @for (o of advanceObligations(); track o.id) {
+                      <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
+                          [class.bg-blue-50]="o.id === advanceObligationId()"
+                          (click)="selectAdvanceObligation(o)">
+                        <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ o.arNumber || o.apNumber }}</td>
+                        <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ o.invoiceNumber || o.purchaseNumber || '—' }}</td>
+                        <td class="px-3 py-2 text-right font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">{{ formatCurrency(o.balanceAmount) }}</td>
+                        <td class="px-3 py-2 text-right">
+                          @if (o.id === advanceObligationId()) {
+                            <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+                          } @else {
+                            <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
+                          }
+                        </td>
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td colspan="4" class="px-3 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                          {{ atx.counterpartyName ? 'El tercero no tiene obligaciones pendientes.' : 'El anticipo no registra tercero; indique el cliente/proveedor en el comprobante.' }}
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
+
+          @if (selectedAdvanceObligation) {
+            <div class="flex items-end gap-3">
+              <div class="flex-1">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Monto a aplicar *</label>
+                <input type="number" step="0.01" min="0" [(ngModel)]="advanceAmount" name="advanceAmount"
+                       class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 pb-2">
+                Máximo: el menor entre el pendiente del anticipo y el saldo de la obligación.
+              </p>
+            </div>
+          }
+
+          @if (advanceApplications().length) {
+            <div>
+              <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Liquidaciones realizadas</h3>
+              <div class="divide-y divide-slate-100 dark:divide-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg">
+                @for (app of advanceApplications(); track app.id) {
+                  <div class="flex items-center gap-3 px-3 py-2 text-sm">
+                    <span class="font-mono text-slate-900 dark:text-white">{{ app.paymentNumber }}</span>
+                    <span class="text-slate-500 dark:text-slate-400 truncate">{{ app.description }}</span>
+                    <span class="ml-auto font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ formatCurrency(app.amount) }}</span>
+                    @if (app.status === 'cancelled') {
+                      <span class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300">Deshecha</span>
+                    } @else {
+                      <button (click)="undoAdvanceApplication(app)" [disabled]="undoingApplication() === app.id"
+                              title="Deshacer liquidación"
+                              class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300 text-xs font-medium disabled:opacity-50">
+                        Deshacer
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </app-modal>
+  }
+
+  <!-- Altas rápidas desde los buscadores (fuera de los demás modales) -->
+  <app-customer-quick-create [isOpen]="isCustomerCreateOpen()" [name]="customerQuery"
+                             (created)="onCustomerCreated($event)" (closed)="isCustomerCreateOpen.set(false)" />
+  <app-supplier-quick-create [isOpen]="isSupplierCreateOpen()" [name]="supplierQuery"
+                             (created)="onSupplierCreated($event)" (closed)="isSupplierCreateOpen.set(false)" />
+
+  <ng-template #bankAccountField>
+    <div class="relative sm:col-span-2">
+      <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta Bancaria *</label>
+      <input [(ngModel)]="bankQuery" name="bankAccount"
+             (focus)="bankDrop.set(true)" (blur)="onBankBlur()"
+             placeholder="Filtrar cuenta bancaria" autocomplete="off"
+             class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      @if (bankDrop()) {
+        <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+          @for (bank of filteredBanks(bankQuery); track bank.id) {
+            <button type="button" (mousedown)="selectBank(bank)"
+                    class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+              {{ bankLabel(bank) }}
+            </button>
+          } @empty {
+            <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin resultados</div>
+          }
+        </div>
+      }
+      @if (editingTx() && selectedBankId() !== editingTx()!.bankAccountId) {
+        <p class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+          Cambiaste de banco: al guardar se revierte el saldo del banco original y se aplica al nuevo.
+        </p>
+      }
+    </div>
+  </ng-template>
+
+  <!-- Modal de detalle (solo lectura) -->
+  @if (isViewOpen(); as open) {
+    <app-modal [isOpen]="true" [title]="'Detalle · ' + typeLabel" [showConfirm]="false" (closeEvent)="closeViewTx()">
+      @if (viewTx(); as tx) {
+        <div class="space-y-3 text-sm">
+          <div class="grid grid-cols-2 gap-3">
+            <div><span class="text-slate-500 dark:text-slate-400">Número:</span> <span class="font-medium text-slate-900 dark:text-white">{{ tx.transactionNumber }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Tipo:</span> <span class="font-medium text-slate-900 dark:text-white">{{ tx.transactionCode || tx.description }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Banco:</span> <span class="font-medium text-slate-900 dark:text-white">{{ bankLabelFor(tx) }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Fecha:</span> <span class="font-medium text-slate-900 dark:text-white">{{ tx.transactionDate | date:'dd/MM/yyyy' }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Monto:</span> <span class="font-semibold" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(tx.amount) }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Moneda:</span> <span class="font-medium text-slate-900 dark:text-white">{{ tx.currency }} ({{ tx.exchangeRate }})</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Contrapartida:</span> <span class="font-medium text-slate-900 dark:text-white">{{ counterpartyDisplayLabel(tx) }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Referencia:</span> <span class="font-medium text-slate-900 dark:text-white">{{ tx.referenceNumber || '-' }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Tercero:</span> <span class="font-medium text-slate-900 dark:text-white">{{ tx.counterpartyName || '-' }}</span></div>
+            <div><span class="text-slate-500 dark:text-slate-400">Cuenta contrapartida:</span> <span class="font-medium text-slate-900 dark:text-white">{{ accountingAccountLabel(tx.counterpartyAccount) || '-' }}</span></div>
+          </div>
+          @if (tx.notes) {
+            <div><span class="text-slate-500 dark:text-slate-400">Comentario:</span> <span class="text-slate-900 dark:text-white">{{ tx.notes }}</span></div>
+          }
+        </div>
+      }
+    </app-modal>
+  }
+</div>

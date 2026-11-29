@@ -1,0 +1,415 @@
+<div class="p-6 space-y-5">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Cuentas Bancarias</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Gestión de cuentas bancarias de la empresa</p>
+    </div>
+    <button (click)="openCreate()" class="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+      Nueva Cuenta
+    </button>
+  </div>
+
+  <!-- Stats -->
+  @if (stats()) {
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+        <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Total Cuentas</p>
+        <p class="text-2xl font-bold text-slate-900 dark:text-white mt-1">{{ stats().total || 0 }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+        <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Activas</p>
+        <p class="text-2xl font-bold text-green-600 dark:text-green-400 mt-1">{{ stats().activeAccounts || 0 }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+        <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Saldo Total</p>
+        <p class="text-2xl font-bold text-blue-600 dark:text-blue-400 mt-1">{{ formatCurrency(stats().totalBalance) }}</p>
+      </div>
+      <div class="bg-white dark:bg-slate-800 rounded-xl p-5 shadow-sm border border-slate-200 dark:border-slate-700">
+        <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide">Disponible</p>
+        <p class="text-2xl font-bold text-purple-600 dark:text-purple-400 mt-1">{{ formatCurrency(stats().totalAvailable) }}</p>
+      </div>
+    </div>
+  }
+
+  <!-- Filtros -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm border border-slate-200 dark:border-slate-700">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <select [(ngModel)]="statusFilter" (ngModelChange)="onFilterChange()" class="border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <option value="">Todos</option>
+        <option value="active">Activa</option>
+        <option value="inactive">Inactiva</option>
+        <option value="frozen">Congelada</option>
+      </select>
+      <select [(ngModel)]="typeFilter" (ngModelChange)="onFilterChange()" class="border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <option value="">Todos los tipos</option>
+        @for (type of accountTypes; track type.value) {
+          <option [value]="type.value">{{ type.label }}</option>
+        }
+      </select>
+    </div>
+  </div>
+
+  <!-- Error -->
+  @if (hasError()) {
+    <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4 text-sm text-red-600 dark:text-red-400 flex items-center gap-2">
+      <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+      Error al cargar cuentas bancarias
+    </div>
+  }
+
+  <!-- Tabla -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+    @if (isLoading()) {
+      <div class="flex items-center justify-center py-20">
+        <div class="flex flex-col items-center gap-3 text-slate-500">
+          <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          <span class="text-sm">Cargando cuentas bancarias...</span>
+        </div>
+      </div>
+    } @else {
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-900/50">
+            <tr>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Cuenta</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Banco</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Titular</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Disponible</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Tasa de Cambio</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Saldo CUP</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            @for (bank of pagedItems(); track bank.id) {
+              <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                <td class="px-4 py-3 dark:text-slate-300">
+                  <div class="font-medium">{{ bank.accountNumber }}</div>
+                  <div class="text-xs text-slate-500 dark:text-slate-400">{{ getAccountTypeLabel(bank.accountType) }}</div>
+                </td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ bank.bankName }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ bank.holderName }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ formatCurrency(bank.balance, bank.currency) }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ formatCurrency(bank.availableBalance, bank.currency) }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ bank.currency === 'CUP' ? '1.00' : (exchangeRate() != null ? (exchangeRate() | number:'1.2-2') : '-') }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ balanceInCup(bank) != null ? formatCurrency(balanceInCup(bank)!, 'CUP') : '-' }}</td>
+                <td class="px-4 py-3 text-center">
+                  <span [class]="getStatusClass(bank.status)" class="px-2 py-1 rounded-full text-xs font-medium">{{ getStatusLabel(bank.status) }}</span>
+                </td>
+                <td class="px-4 py-3 text-center">
+                  <div class="inline-flex items-center justify-center gap-2">
+                    <button (click)="openEdit(bank)" title="Editar" class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                    </button>
+                    <button (click)="viewDetails(bank)" title="Detalles" class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300 p-1 rounded hover:bg-green-50 dark:hover:bg-green-900/20">
+                      <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="9" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400 text-sm">No hay cuentas bancarias</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  <!-- Paginación -->
+  @if (paginationConfig().totalPages > 1) {
+    <app-pagination [config]="paginationConfig()" (pageChange)="onPageChange($event)"></app-pagination>
+  }
+
+  <!-- Modal Crear -->
+  @if (isCreateOpen()) {
+    <app-modal [isOpen]="isCreateOpen()" [title]="'Nueva Cuenta Bancaria'" [confirmText]="'Guardar'" (closeEvent)="closeCreate()" (confirmEvent)="saveBank()">
+      <div class="space-y-4">
+        @if (formError()) {
+          <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 text-sm text-red-600 dark:text-red-400">
+            {{ formError() }}
+          </div>
+        }
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Banco *</label>
+            <input [(ngModel)]="newBank.bankName" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Código del Banco</label>
+            <input [(ngModel)]="newBank.bankCode" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nombre de la Cuenta</label>
+            <input [(ngModel)]="newBank.accountName" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo de Fondo</label>
+            <input [(ngModel)]="newBank.fondo" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="relative">
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta contable *</label>
+            <input [(ngModel)]="accountQueryCreate" (focus)="accountDropCreate.set(true)" (blur)="onAccountBlur('create')"
+                   placeholder="Buscar cuenta o subcuenta..." autocomplete="off"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            @if (accountDropCreate()) {
+              <div class="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg shadow-lg">
+                <button type="button" (mousedown)="selectAccountingAccount('', 'create')"
+                        class="w-full text-left px-3 py-2 text-sm text-slate-500 dark:text-slate-400 hover:bg-blue-50 dark:hover:bg-slate-600">
+                  — Seleccionar cuenta —
+                </button>
+                @for (opt of filteredAccountOptions(accountQueryCreate); track opt.value) {
+                  <button type="button" (mousedown)="selectAccountingAccount(opt.value, 'create')"
+                          class="w-full text-left py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-600 {{ opt.isSub ? 'pl-7 pr-3' : 'px-3 font-medium' }}">
+                    {{ opt.label }}
+                  </button>
+                } @empty {
+                  <p class="px-3 py-3 text-sm text-slate-500 dark:text-slate-400">Sin resultados</p>
+                }
+              </div>
+            }
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Número de Cuenta *</label>
+            <input [(ngModel)]="newBank.accountNumber" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo *</label>
+            <select [(ngModel)]="newBank.accountType" (ngModelChange)="onAccountTypeChange(newBank)" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              @for (type of accountTypes; track type.value) {
+                <option [value]="type.value">{{ type.label }}</option>
+              }
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Titular *</label>
+            <input [(ngModel)]="newBank.holderName" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha de Apertura</label>
+            <input type="date" [(ngModel)]="newBank.openingDate" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Saldo Inicial</label>
+            <input type="number" [(ngModel)]="newBank.balance" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Moneda</label>
+            <select [(ngModel)]="newBank.currency" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              @if (newBank.accountType !== 'mlc') {
+                <option value="CUP">CUP</option>
+              }
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal Editar -->
+  @if (isEditOpen()) {
+    <app-modal [isOpen]="isEditOpen()" [title]="'Editar Cuenta Bancaria'" [confirmText]="'Actualizar'" (closeEvent)="closeEdit()" (confirmEvent)="updateBank()">
+      <div class="space-y-4">
+        @if (formError()) {
+          <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 text-sm text-red-600 dark:text-red-400">
+            {{ formError() }}
+          </div>
+        }
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Banco *</label>
+            <input [(ngModel)]="editBank.bankName" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Código del Banco</label>
+            <input [(ngModel)]="editBank.bankCode" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nombre de la Cuenta</label>
+            <input [(ngModel)]="editBank.accountName" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo de Fondo</label>
+            <input [(ngModel)]="editBank.fondo" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="relative">
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta contable *</label>
+            <input [(ngModel)]="accountQueryEdit" (focus)="accountDropEdit.set(true)" (blur)="onAccountBlur('edit')"
+                   placeholder="Buscar cuenta o subcuenta..." autocomplete="off"
+                   class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            @if (accountDropEdit()) {
+              <div class="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg shadow-lg">
+                <button type="button" (mousedown)="selectAccountingAccount('', 'edit')"
+                        class="w-full text-left px-3 py-2 text-sm text-slate-500 dark:text-slate-400 hover:bg-blue-50 dark:hover:bg-slate-600">
+                  — Seleccionar cuenta —
+                </button>
+                @for (opt of filteredAccountOptions(accountQueryEdit); track opt.value) {
+                  <button type="button" (mousedown)="selectAccountingAccount(opt.value, 'edit')"
+                          class="w-full text-left py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-600 {{ opt.isSub ? 'pl-7 pr-3' : 'px-3 font-medium' }}">
+                    {{ opt.label }}
+                  </button>
+                } @empty {
+                  <p class="px-3 py-3 text-sm text-slate-500 dark:text-slate-400">Sin resultados</p>
+                }
+              </div>
+            }
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Estado</label>
+            <select [(ngModel)]="editBank.status" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="active">Activa</option>
+              <option value="inactive">Inactiva</option>
+              <option value="frozen">Congelada</option>
+              <option value="closed">Cerrada</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tipo *</label>
+            <select [(ngModel)]="editBank.accountType" (ngModelChange)="onAccountTypeChange(editBank)" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              @for (type of accountTypes; track type.value) {
+                <option [value]="type.value">{{ type.label }}</option>
+              }
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Moneda</label>
+            <select [(ngModel)]="editBank.currency" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              @if (editBank.accountType !== 'mlc') {
+                <option value="CUP">CUP</option>
+              }
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Titular *</label>
+            <input [(ngModel)]="editBank.holderName" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fecha de Apertura</label>
+            <input type="date" [(ngModel)]="editBank.openingDate" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Saldo Actual</label>
+            <input type="number" [(ngModel)]="editBank.balance" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal Detalles -->
+  @if (isTransactionsOpen()) {
+    <app-modal [isOpen]="isTransactionsOpen()" [title]="'Detalles - ' + (selectedBankForTransactions()?.bankName || '')" [confirmText]="'Cerrar'" (closeEvent)="closeTransactions()" (confirmEvent)="closeTransactions()" maxWidthClass="max-w-4xl">
+      <div class="space-y-4">
+        <!-- Pestañas -->
+        <div class="border-b border-slate-200 dark:border-slate-700 overflow-x-auto">
+          <div class="flex gap-1 min-w-max">
+            @for (tab of detailTabs; track tab.key) {
+              <button (click)="setDetailTab(tab.key)"
+                      class="px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap"
+                      [class]="activeDetailTab() === tab.key
+                        ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'">
+                {{ tab.label }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <!-- Fondo de banco -->
+        @if (activeDetailTab() === 'fondo') {
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 dark:bg-slate-900/50">
+                <tr>
+                  <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Fondo</th>
+                  <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Tipo de fondo</th>
+                  <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+                  <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Saldo CUP</th>
+                  <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Cuenta contable</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                  <td class="px-4 py-3 dark:text-slate-300">
+                    <div class="font-medium">{{ selectedBankForTransactions()?.accountName || selectedBankForTransactions()?.bankName }}</div>
+                    <div class="text-xs text-slate-500 dark:text-slate-400 font-mono">{{ selectedBankForTransactions()?.accountNumber }}</div>
+                  </td>
+                  <td class="px-4 py-3 dark:text-slate-300">{{ selectedBankForTransactions()?.fondo || getAccountTypeLabel(selectedBankForTransactions()?.accountType) }}</td>
+                  <td class="px-4 py-3 text-right font-semibold text-slate-900 dark:text-white">{{ formatCurrency(selectedBankForTransactions()?.balance, selectedBankForTransactions()?.currency) }}</td>
+                  <td class="px-4 py-3 text-right font-semibold text-slate-900 dark:text-white">{{ balanceInCup(selectedBankForTransactions()) != null ? formatCurrency(balanceInCup(selectedBankForTransactions())!, 'CUP') : '-' }}</td>
+                  <td class="px-4 py-3 dark:text-slate-300">@if (selectedBankForTransactions()?.accountingAccount) { {{ accountingAccountLabel(selectedBankForTransactions()!.accountingAccount) }} } @else { <span class="text-amber-600 dark:text-amber-400 text-xs font-medium">Sin cuenta contable vinculada</span> }</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        }
+
+        <!-- Operaciones efectuadas -->
+        @if (activeDetailTab() === 'operaciones') {
+          @if (isTransactionsLoading()) {
+            <div class="flex items-center justify-center py-8 text-slate-500 text-sm">Cargando operaciones...</div>
+          } @else {
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead class="bg-slate-50 dark:bg-slate-900/50">
+                  <tr>
+                    <th class="text-left px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">N° Documento</th>
+                    <th class="text-left px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Tipo de documento</th>
+                    <th class="text-left px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Descripción</th>
+                    <th class="text-left px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Comentario</th>
+                    <th class="text-left px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Fecha</th>
+                    <th class="text-right px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Importe</th>
+                    <th class="text-right px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Saldo</th>
+                    <th class="text-center px-4 py-2 font-semibold text-slate-600 dark:text-slate-400">Tipo de operación</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                  @for (row of txRows(); track row.tx.id) {
+                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                      <td class="px-4 py-2 dark:text-slate-300 font-mono">{{ row.tx.transactionNumber }}</td>
+                      <td class="px-4 py-2 dark:text-slate-300">{{ row.tx.transactionCode || row.tx.referenceNumber || '-' }}</td>
+                      <td class="px-4 py-2 dark:text-slate-300">{{ row.tx.description }}</td>
+                      <td class="px-4 py-2 dark:text-slate-300">{{ row.tx.notes || '-' }}</td>
+                      <td class="px-4 py-2 dark:text-slate-300">{{ formatDate(row.tx.transactionDate) }}</td>
+                      <td class="px-4 py-2 text-right font-semibold" [class]="row.signedAmount < 0 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'">{{ formatSignedAmount(row.signedAmount, row.tx.currency) }}</td>
+                      <td class="px-4 py-2 text-right dark:text-slate-300">{{ formatCurrency(row.balance, row.tx.currency) }}</td>
+                      <td class="px-4 py-2 text-center">
+                        <span class="px-2 py-1 rounded-full text-xs font-medium" [class]="getOperationStatusClass(row.tx.operationStatus)">{{ getOperationStatusLabel(row.tx.operationStatus) }}</span>
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="8" class="px-4 py-6 text-center text-slate-500 dark:text-slate-400 text-sm">No hay operaciones registradas</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+        </div>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed bottom-4 right-4 z-50">
+      <div [class]="toast()!.type === 'success' ? 'bg-green-500' : toast()!.type === 'error' ? 'bg-red-500' : 'bg-blue-500'" class="text-white px-4 py-3 rounded-lg shadow-lg text-sm flex items-center gap-2">
+        <span>{{ toast()!.message }}</span>
+      </div>
+    </div>
+  }
+
+</div>

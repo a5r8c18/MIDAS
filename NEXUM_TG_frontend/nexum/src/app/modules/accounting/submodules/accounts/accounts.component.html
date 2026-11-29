@@ -1,0 +1,853 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-[100] flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'"
+         [class.bg-blue-50]="toast()!.type === 'info'"
+         [class.text-blue-800]="toast()!.type === 'info'"
+         [class.border-blue-200]="toast()!.type === 'info'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-emerald-100 rounded-xl">
+        <svg class="w-5 h-5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Nomenclador de Cuentas</h2>
+        <p class="text-xs text-slate-500">Plan de cuentas - Contabilidad Cubana (2016)</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <!-- View mode toggle -->
+      <div class="flex bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <button (click)="viewMode.set('table')"
+                class="px-3 py-2 text-xs font-medium transition-colors"
+                [class.bg-emerald-600]="viewMode() === 'table'"
+                [class.text-white]="viewMode() === 'table'"
+                [class.text-slate-600]="viewMode() !== 'table'"
+                [class.hover:bg-slate-50]="viewMode() !== 'table'">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/>
+          </svg>
+        </button>
+        <button (click)="viewMode.set('tree')"
+                class="px-3 py-2 text-xs font-medium transition-colors"
+                [class.bg-emerald-600]="viewMode() === 'tree'"
+                [class.text-white]="viewMode() === 'tree'"
+                [class.text-slate-600]="viewMode() !== 'tree'"
+                [class.hover:bg-slate-50]="viewMode() !== 'tree'">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M8 14h12M8 18h12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="relative">
+        <button (click)="showSeedMenu.set(!showSeedMenu())"
+           [disabled]="seedingPlan()"
+           class="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 text-sm font-medium rounded-xl hover:bg-slate-50 transition-colors shadow-sm disabled:opacity-60">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
+          </svg>
+          {{ seedingPlan() ? 'Cargando...' : 'Cargar plan 2016' }}
+        </button>
+        @if (showSeedMenu()) {
+          <div class="absolute right-0 mt-2 w-56 bg-white rounded-xl border border-slate-200 shadow-lg z-20 py-1">
+            <button (click)="seedPlan2016('state')" class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">Empresa estatal</button>
+            <button (click)="seedPlan2016('non-state')" class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">Empresa no estatal</button>
+          </div>
+        }
+      </div>
+      <button (click)="openCreateModal()"
+         class="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-xl hover:bg-emerald-700 transition-colors shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Nueva Cuenta
+      </button>
+    </div>
+  </div>
+
+  <!-- Statistics Cards -->
+  @if (statistics()) {
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+        <div class="text-2xl font-bold text-slate-800">{{ statistics()!.total }}</div>
+        <div class="text-xs text-slate-500">Total Cuentas</div>
+      </div>
+      <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+        <div class="text-2xl font-bold text-green-600">{{ statistics()!.active }}</div>
+        <div class="text-xs text-slate-500">Activas</div>
+      </div>
+      <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+        <div class="text-2xl font-bold text-amber-600">{{ statistics()!.byNature['deudora'] || 0 }}</div>
+        <div class="text-xs text-slate-500">Naturaleza Deudora</div>
+      </div>
+      <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4">
+        <div class="text-2xl font-bold text-cyan-600">{{ statistics()!.byNature['acreedora'] || 0 }}</div>
+        <div class="text-xs text-slate-500">Naturaleza Acreedora</div>
+      </div>
+    </div>
+  }
+
+  <!-- Filters -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+    <div class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-[200px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Buscar</label>
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value); searchSubject.next($any($event.target).value)"
+               placeholder="Código o nombre de cuenta..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[130px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Tipo</label>
+        <select [value]="typeFilter()"
+                (change)="typeFilter.set($any($event.target).value)"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          <option value="balance">Balance</option>
+          <option value="resultados">Resultados</option>
+        </select>
+      </div>
+      <div class="min-w-[130px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Naturaleza</label>
+        <select [value]="natureFilter()"
+                (change)="natureFilter.set($any($event.target).value)"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all">
+          <option value="">Todas</option>
+          <option value="deudora">Deudora</option>
+          <option value="acreedora">Acreedora</option>
+        </select>
+      </div>
+      <div class="min-w-[130px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Nivel</label>
+        <select [value]="levelFilter()"
+                (change)="levelFilter.set($any($event.target).value)"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all">
+          <option value="">Todos</option>
+          <option value="1">Nivel 1</option>
+          <option value="2">Nivel 2</option>
+          <option value="3">Nivel 3</option>
+          <option value="4">Nivel 4</option>
+        </select>
+      </div>
+      <div class="flex items-center gap-2">
+        <input type="checkbox" 
+               [checked]="activeOnly()"
+               (change)="activeOnly.set($any($event.target).checked)"
+               id="activeOnly"
+               class="w-4 h-4 text-emerald-600 bg-slate-50 border-slate-300 rounded focus:ring-emerald-500 focus:ring-2"/>
+        <label for="activeOnly" class="text-sm text-slate-700">Solo activas</label>
+      </div>
+      <button (click)="resetFilters()"
+              class="px-4 py-2 bg-slate-100 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-200 transition-colors">
+        Limpiar filtros
+      </button>
+    </div>
+  </div>
+
+  <!-- Loading State -->
+  @if (isLoading()) {
+    <div class="flex flex-col items-center justify-center py-12">
+      <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600 mb-4"></div>
+      <p class="text-sm text-slate-500">Cargando cuentas...</p>
+    </div>
+  }
+
+  <!-- Error State -->
+  @if (hasError()) {
+    <div class="flex flex-col items-center justify-center py-12">
+      <svg class="w-12 h-12 text-red-500 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <p class="text-sm text-slate-500 mb-4">Error al cargar las cuentas</p>
+      <button (click)="loadAccounts()" 
+              class="px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg hover:bg-emerald-700 transition-colors">
+        Reintentar
+      </button>
+    </div>
+  }
+
+  <!-- Empty State -->
+  @if (!isLoading() && !hasError() && filteredAccounts().length === 0) {
+    <div class="flex flex-col items-center justify-center py-12">
+      <svg class="w-12 h-12 text-slate-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+              d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+      </svg>
+      <p class="text-sm font-medium text-slate-500">No hay cuentas para mostrar</p>
+      <p class="text-xs text-slate-400 mt-1">Intenta ajustar los filtros o crear una nueva cuenta</p>
+    </div>
+  }
+
+  <!-- TREE VIEW -->
+  @if (!isLoading() && !hasError() && viewMode() === 'tree' && filteredAccounts().length > 0) {
+    <div class="space-y-4">
+      @for (account of filteredAccounts(); track account.id) {
+        @if (account.level === 1) {
+          <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+            <div class="p-4">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <button (click)="toggleExpanded(account.code)"
+                          class="p-1 text-slate-400 hover:text-slate-600 transition-colors">
+                    <svg class="w-4 h-4 transition-transform" 
+                         [class.rotate-90]="isExpanded(account.code)"
+                         fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                    </svg>
+                  </button>
+                  <div>
+                    <div class="font-medium text-slate-900">{{ account.code }} - {{ account.name }}</div>
+                    <div class="text-sm text-slate-500">{{ account.type }} • {{ account.nature }} • Saldo: ${{ account.balance.toLocaleString() }}</div>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    @if (account.allowsMovements) {
+                      <span class="inline-flex px-1.5 py-0.5 text-[10px] font-medium rounded bg-green-100 text-green-700">Mov</span>
+                    }
+                    <span class="inline-flex px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-600">N{{ account.level }}</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button (click)="openViewModal(account)"
+                          class="p-1 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors"
+                          title="Ver">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                    </svg>
+                  </button>
+                  <button (click)="openEditModal(account)"
+                          class="p-1 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors"
+                          title="Editar">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                    </svg>
+                  </button>
+                  <button (click)="toggleActive(account)"
+                          class="p-1 rounded-lg transition-colors"
+                          [class.text-orange-600]="account.isActive"
+                          [class.hover:bg-orange-50]="account.isActive"
+                          [class.text-green-600]="!account.isActive"
+                          [class.hover:bg-green-50]="!account.isActive"
+                          [title]="account.isActive ? 'Desactivar' : 'Activar'">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      @if (account.isActive) {
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                      } @else {
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                      }
+                    </svg>
+                  </button>
+                  <button (click)="deleteAccount(account)"
+                          class="p-1 text-red-600 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
+                          title="Eliminar">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        }
+      }
+    </div>
+  }
+
+  <!-- TABLE VIEW -->
+  @if (!isLoading() && !hasError() && viewMode() === 'table' && filteredAccounts().length > 0) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Código</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Nombre</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Tipo Cuenta</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Naturaleza</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Movimientos</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Estado</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            @for (account of pagedAccounts(); track account.id) {
+              <tr class="hover:bg-slate-50/50 transition-colors"
+                  [class.opacity-50]="!account.isActive"
+                  [class.bg-slate-50/30]="account.level === 4">
+                <td class="px-5 py-3">
+                  <div class="flex items-center gap-1.5">
+                    @if (account.level === 4) {
+                      <span class="text-slate-300 select-none pl-4">└</span>
+                    }
+                    <span class="font-mono font-semibold"
+                          [class.text-sm]="account.level === 3"
+                          [class.text-xs]="account.level === 4"
+                          [class.text-slate-900]="account.level === 3"
+                          [class.text-slate-600]="account.level === 4">
+                      {{ account.code }}
+                    </span>
+                    @if (account.level === 4) {
+                      <span class="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-violet-100 text-violet-700">Subcuenta</span>
+                    }
+                  </div>
+                </td>
+                <td class="px-5 py-3">
+                  <div [class.text-sm]="account.level === 3"
+                       [class.text-xs]="account.level === 4"
+                       [class.font-medium]="account.level === 3"
+                       [class.text-slate-700]="account.level === 3"
+                       [class.text-slate-500]="account.level === 4"
+                       [class.pl-6]="account.level === 4">
+                    {{ account.name }}
+                  </div>
+                  @if (account.description && account.level === 3) {
+                    <div class="text-xs text-slate-400 mt-0.5">{{ account.description }}</div>
+                  }
+                </td>
+                <td class="px-5 py-3 text-center">
+                  <span class="inline-flex px-2 py-0.5 text-xs font-medium rounded-full bg-slate-100 text-slate-700">
+                    {{ getAccountTypeLabel(account) }}
+                  </span>
+                </td>
+                <td class="px-5 py-3 text-center">
+                  <span class="inline-flex px-2 py-0.5 text-xs font-medium rounded-full"
+                        [class]="getNatureClass(account.nature)">
+                    {{ natureLabels[account.nature] || account.nature }}
+                  </span>
+                </td>
+                <td class="px-5 py-3 text-center">
+                  @if (account.allowsMovements) {
+                    <span class="text-green-600">
+                      <svg class="w-4 h-4 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                      </svg>
+                    </span>
+                  } @else {
+                    <span class="text-slate-300">
+                      <svg class="w-4 h-4 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12H4"/>
+                      </svg>
+                    </span>
+                  }
+                </td>
+                <td class="px-5 py-3 text-center">
+                  <span class="inline-flex px-2 py-0.5 text-xs font-medium rounded-full"
+                        [class.bg-green-100]="account.isActive"
+                        [class.text-green-700]="account.isActive"
+                        [class.bg-red-100]="!account.isActive"
+                        [class.text-red-700]="!account.isActive">
+                    {{ account.isActive ? 'Activa' : 'Inactiva' }}
+                  </span>
+                </td>
+                <td class="px-5 py-3">
+                  <div class="flex items-center justify-center gap-1">
+                    <button (click)="openViewModal(account)"
+                            class="p-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                            title="Ver detalles">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                      </svg>
+                    </button>
+                    <button (click)="openEditModal(account)"
+                            class="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="Editar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                      </svg>
+                    </button>
+                    @if (account.level < 4) {
+                      <!-- Dropdown para mostrar subcuentas existentes -->
+                      <div class="relative">
+                        <button (click)="toggleSubaccountsDropdown(account.id)"
+                                class="p-1.5 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors"
+                                title="Ver Subcuentas Existentes">
+                          @if (isSubaccountsLoading(account.id)) {
+                            <div class="w-4 h-4 animate-spin border-2 border-indigo-600 border-t-transparent rounded-full"></div>
+                          } @else {
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                            </svg>
+                          }
+                        </button>
+                        
+                        <!-- Dropdown menu de subcuentas existentes -->
+                        @if (isSubaccountsDropdownExpanded(account.id)) {
+                          <div class="absolute top-full right-0 mt-1 w-64 bg-white rounded-lg shadow-lg border border-slate-200 z-50">
+                            <div class="p-3 border-b border-slate-200">
+                              <div class="flex items-center justify-between">
+                                <h4 class="text-sm font-semibold text-slate-900">Subcuentas de {{ account.code }}</h4>
+                                <button (click)="toggleSubaccountsDropdown(account.id)"
+                                        class="p-1 text-slate-400 hover:text-slate-600 transition-colors">
+                                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                  </svg>
+                                </button>
+                              </div>
+                            </div>
+                            <div class="max-h-48 overflow-y-auto">
+                              @if (getSubaccountsForAccount(account.id).length > 0) {
+                                @for (subaccount of getSubaccountsForAccount(account.id); track subaccount.id) {
+                                  <div class="px-3 py-2 hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-b-0">
+                                    <div class="flex items-center justify-between">
+                                      <div class="flex-1 min-w-0">
+                                        <div class="text-sm font-medium text-slate-900 truncate">{{ subaccount.code }} - {{ subaccount.name }}</div>
+                                        @if (subaccount.description) {
+                                          <div class="text-xs text-slate-500 truncate">{{ subaccount.description }}</div>
+                                        }
+                                      </div>
+                                      <div class="flex items-center gap-1 ml-2">
+                                        <span class="inline-flex px-1.5 py-0.5 text-[10px] font-medium rounded-full"
+                                              [class.bg-green-100]="subaccount.isActive"
+                                              [class.text-green-700]="subaccount.isActive"
+                                              [class.bg-red-100]="!subaccount.isActive"
+                                              [class.text-red-700]="!subaccount.isActive">
+                                          {{ subaccount.isActive ? 'Activa' : 'Inactiva' }}
+                                        </span>
+                                        <!-- Botones de acciones para subcuentas -->
+                                        <button (click)="viewSubaccountDetails(subaccount); toggleSubaccountsDropdown(account.id)"
+                                                class="p-1 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded transition-colors"
+                                                title="Ver Detalles">
+                                          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                  d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                                          </svg>
+                                        </button>
+                                        <button (click)="openEditModal(subaccount); toggleSubaccountsDropdown(account.id)"
+                                                class="p-1 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors"
+                                                title="Editar Subcuenta">
+                                          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                  d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                                          </svg>
+                                        </button>
+                                        <button (click)="toggleActive(subaccount); toggleSubaccountsDropdown(account.id)"
+                                                class="p-1 rounded transition-colors"
+                                                [class.text-orange-600]="subaccount.isActive"
+                                                [class.hover:bg-orange-50]="subaccount.isActive"
+                                                [class.text-green-600]="!subaccount.isActive"
+                                                [class.hover:bg-green-50]="!subaccount.isActive"
+                                                [title]="subaccount.isActive ? 'Desactivar' : 'Activar'">
+                                          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            @if (subaccount.isActive) {
+                                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                    d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                                            } @else {
+                                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                            }
+                                          </svg>
+                                        </button>
+                                        <button (click)="deleteAccount(subaccount, account.id); toggleSubaccountsDropdown(account.id)"
+                                                class="p-1 text-red-600 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
+                                                title="Eliminar Subcuenta">
+                                          <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                  d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                          </svg>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                }
+                              } @else {
+                                <div class="px-3 py-4 text-center">
+                                  <div class="text-sm text-slate-500">No hay subcuentas</div>
+                                </div>
+                              }
+                            </div>
+                          </div>
+                        }
+                      </div>
+                      
+                      <!-- Botón para crear nueva subcuenta -->
+                      <button (click)="openSubaccountCreateModal(account)"
+                              class="p-1.5 text-purple-600 hover:text-purple-700 hover:bg-purple-50 rounded-lg transition-colors"
+                              title="Crear Nueva Subcuenta">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 4v16m8-8H4"/>
+                        </svg>
+                      </button>
+                    }
+                    <button (click)="toggleActive(account)"
+                            class="p-1.5 rounded-lg transition-colors"
+                            [class.text-orange-600]="account.isActive"
+                            [class.hover:bg-orange-50]="account.isActive"
+                            [class.text-green-600]="!account.isActive"
+                            [class.hover:bg-green-50]="!account.isActive"
+                            [title]="account.isActive ? 'Desactivar' : 'Activar'">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        @if (account.isActive) {
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+                        } @else {
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        }
+                      </svg>
+                    </button>
+                    <button (click)="deleteAccount(account)"
+                            class="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Eliminar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  }
+
+  <!-- Pagination -->
+  @if (!isLoading() && !hasError() && filteredAccounts().length > 0 && viewMode() === 'table') {
+    <div class="mt-4 flex items-center justify-between">
+      <div class="text-sm text-slate-700">
+        Mostrando {{ getStartIndex() + 1 }} a {{ getEndIndex() > tableAccounts().length ? tableAccounts().length : getEndIndex() }} 
+        de {{ tableAccounts().length }} cuentas
+      </div>
+      <div class="flex items-center gap-2">
+        <button (click)="previousPage()"
+                [disabled]="currentPage() === 1"
+                class="px-3 py-1 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+          Anterior
+        </button>
+        <span class="px-3 py-1 text-sm text-slate-700">
+          Página {{ currentPage() }} de {{ getTotalPages() }}
+        </span>
+        <button (click)="nextPage()"
+                [disabled]="currentPage() === getTotalPages()"
+                class="px-3 py-1 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+          Siguiente
+        </button>
+      </div>
+    </div>
+  }
+</div>
+
+<!-- Modals -->
+@if (showCreateModal() || showEditModal() || showViewModal()) {
+  <div class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+      <div class="p-6">
+        <div class="flex items-center justify-between mb-6">
+          <h3 class="text-lg font-semibold text-slate-900">
+            @if (showCreateModal()) { Nueva Cuenta }
+            @else if (showEditModal()) { Editar Cuenta }
+            @else { Ver Detalles }
+          </h3>
+          <button (click)="closeAllModals()"
+                  class="p-1 text-slate-400 hover:text-slate-600 transition-colors">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        @if (showViewModal() && selectedAccount()) {
+          <!-- View Mode -->
+          <div class="space-y-4">
+            <div>
+              <label class="text-xs font-medium text-slate-600">Código</label>
+              <div class="text-sm font-mono text-slate-900">{{ selectedAccount()!.code }}</div>
+            </div>
+            <div>
+              <label class="text-xs font-medium text-slate-600">Nombre</label>
+              <div class="text-sm text-slate-900">{{ selectedAccount()!.name }}</div>
+            </div>
+            <div>
+              <label class="text-xs font-medium text-slate-600">Descripción</label>
+              <div class="text-sm text-slate-900">{{ selectedAccount()!.description || 'N/A' }}</div>
+            </div>
+            <div>
+              <label class="text-xs font-medium text-slate-600">Tipo</label>
+              <div class="text-sm text-slate-900">{{ getAccountTypeLabel(selectedAccount()!) }}</div>
+            </div>
+            <div>
+              <label class="text-xs font-medium text-slate-600">Naturaleza</label>
+              <div class="text-sm text-slate-900">{{ natureLabels[selectedAccount()!.nature] || selectedAccount()!.nature }}</div>
+            </div>
+                        <div>
+              <label class="text-xs font-medium text-slate-600">Saldo</label>
+              <div class="text-sm text-slate-900">${{ selectedAccount()!.balance.toLocaleString() }}</div>
+            </div>
+            <div>
+              <label class="text-xs font-medium text-slate-600">Estado</label>
+              <div class="text-sm">
+                <span class="inline-flex px-2 py-0.5 text-xs font-medium rounded-full"
+                      [class.bg-green-100]="selectedAccount()!.isActive"
+                      [class.text-green-700]="selectedAccount()!.isActive"
+                      [class.bg-red-100]="!selectedAccount()!.isActive"
+                      [class.text-red-700]="!selectedAccount()!.isActive">
+                  {{ selectedAccount()!.isActive ? 'Activa' : 'Inactiva' }}
+                </span>
+              </div>
+            </div>
+          </div>
+        } @else {
+          <!-- Create/Edit Mode -->
+          <form [formGroup]="accountForm" (ngSubmit)="saveAccount()" appEnterAsTab>
+            <div class="space-y-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Código *</label>
+                <input type="text" formControlName="code" required
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
+                       [readonly]="showEditModal()"
+                       placeholder="Ej: 1.1.1.1">
+                @if (accountForm.get('code')?.invalid && accountForm.get('code')?.touched) {
+                  <div class="text-xs text-red-600 mt-1">El código es requerido</div>
+                }
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Nombre *</label>
+                <input type="text" formControlName="name" required
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all"
+                       placeholder="Nombre de la cuenta">
+                @if (accountForm.get('name')?.invalid && accountForm.get('name')?.touched) {
+                  <div class="text-xs text-red-600 mt-1">El nombre es requerido</div>
+                }
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Descripción</label>
+                <textarea formControlName="description" rows="3"
+                          class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all resize-none"
+                          placeholder="Descripción opcional"></textarea>
+              </div>
+
+              <div class="grid grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-medium text-slate-600 mb-1">Tipo *</label>
+                  <select formControlName="type" required
+                          class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all">
+                    <option value="">Seleccione...</option>
+                    <option value="balance">Balance</option>
+                    <option value="resultados">Resultados</option>
+                  </select>
+                  @if (accountForm.get('type')?.invalid && accountForm.get('type')?.touched) {
+                    <div class="text-xs text-red-600 mt-1">El tipo es requerido</div>
+                  }
+                </div>
+
+                <div>
+                  <label class="block text-xs font-medium text-slate-600 mb-1">Naturaleza *</label>
+                  <select formControlName="nature" required
+                          class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all">
+                    <option value="">Seleccione...</option>
+                    <option value="deudora">Deudora</option>
+                    <option value="acreedora">Acreedora</option>
+                  </select>
+                  @if (accountForm.get('nature')?.invalid && accountForm.get('nature')?.touched) {
+                    <div class="text-xs text-red-600 mt-1">La naturaleza es requerida</div>
+                  }
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Cuenta Padre</label>
+                <select formControlName="parentId"
+                        class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all">
+                  <option value="">Sin cuenta padre (nivel 1)</option>
+                  @for (parent of getParentAccounts(); track parent.id) {
+                    <option [value]="parent.id">{{ parent.code }} - {{ parent.name }}</option>
+                  }
+                </select>
+              </div>
+
+              <div>
+                <label class="flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" formControlName="allowsMovements"
+                         class="w-4 h-4 text-emerald-600 bg-slate-50 border-slate-300 rounded focus:ring-emerald-500 focus:ring-2"/>
+                  <span>Permite movimientos contables</span>
+                </label>
+              </div>
+
+              <div>
+                <label class="flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" formControlName="isActive"
+                         class="w-4 h-4 text-emerald-600 bg-slate-50 border-slate-300 rounded focus:ring-emerald-500 focus:ring-2"/>
+                  <span>Cuenta activa</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex gap-3 mt-6">
+              <button type="submit"
+                      [disabled]="accountForm.invalid"
+                      class="flex-1 px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+                @if (showCreateModal()) { Crear Cuenta }
+                @else { Guardar Cambios }
+              </button>
+              <button type="button" (click)="closeAllModals()"
+                      class="flex-1 px-4 py-2 bg-slate-100 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-200 transition-colors">
+                Cancelar
+              </button>
+            </div>
+          </form>
+        }
+      </div>
+    </div>
+  </div>
+}
+
+<!-- Subaccount Modals -->
+@if (showSubaccountCreateModal() || showSubaccountEditModal()) {
+  <div class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+      <div class="p-6">
+        <div class="flex items-center justify-between mb-6">
+          <h3 class="text-lg font-semibold text-slate-900">
+            @if (showSubaccountCreateModal()) { Nueva Subcuenta }
+            @else { Editar Subcuenta }
+          </h3>
+          <button (click)="closeSubaccountModals()"
+                  class="p-1 text-slate-400 hover:text-slate-600 transition-colors">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <form [formGroup]="subaccountForm" (ngSubmit)="showSubaccountCreateModal() ? createSubaccount() : updateSubaccount()" appEnterAsTab>
+          <div class="space-y-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Cuenta Padre *</label>
+              @if (selectedAccountForSubaccount()) {
+                <div class="text-sm font-medium text-slate-900 bg-slate-50 px-3 py-2 rounded-lg">
+                  {{ selectedAccountForSubaccount()!.code }} - {{ selectedAccountForSubaccount()!.name }}
+                </div>
+              }
+              <input type="hidden" formControlName="accountId">
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Código de Subcuenta *</label>
+              <div class="flex items-stretch">
+                @if (selectedAccountForSubaccount()) {
+                  <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-slate-300 bg-slate-100 text-sm font-mono text-slate-600">
+                    {{ selectedAccountForSubaccount()!.code }}-
+                  </span>
+                }
+                <input type="text" formControlName="subaccountCode" required
+                       [class.rounded-l-none]="!!selectedAccountForSubaccount()"
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all"
+                       placeholder="Ej: 0010">
+              </div>
+              @if (showSubaccountCreateModal() && selectedAccountForSubaccount() && subaccountForm.get('subaccountCode')?.value) {
+                <div class="text-xs text-slate-500 mt-1">
+                  Se registrará como <span class="font-mono font-semibold">{{ subaccountCodePreview() }}</span>, igual que las subcuentas del nomenclador.
+                </div>
+              }
+              @if (subaccountForm.get('subaccountCode')?.invalid && subaccountForm.get('subaccountCode')?.touched) {
+                <div class="text-xs text-red-600 mt-1">El código es requerido</div>
+              }
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Nombre de Subcuenta *</label>
+              <input type="text" formControlName="subaccountName" required
+                     class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all"
+                     placeholder="Nombre de la subcuenta">
+              @if (subaccountForm.get('subaccountName')?.invalid && subaccountForm.get('subaccountName')?.touched) {
+                <div class="text-xs text-red-600 mt-1">El nombre es requerido</div>
+              }
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Descripción</label>
+              <textarea formControlName="description" rows="3"
+                        class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all resize-none"
+                        placeholder="Descripción opcional"></textarea>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tipo *</label>
+                <select formControlName="type" required
+                        class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all">
+                  <option value="asset">Activo</option>
+                  <option value="liability">Pasivo</option>
+                  <option value="equity">Patrimonio</option>
+                  <option value="income">Ingreso</option>
+                  <option value="expense">Egreso</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Naturaleza *</label>
+                <select formControlName="nature" required
+                        class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all">
+                  <option value="deudora">Deudora</option>
+                  <option value="acreedora">Acreedora</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" formControlName="allowsMovements"
+                       class="w-4 h-4 text-purple-600 bg-slate-50 border-slate-300 rounded focus:ring-purple-500 focus:ring-2"/>
+                <span>Permite movimientos contables</span>
+              </label>
+            </div>
+
+            <div>
+              <label class="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" formControlName="isActive"
+                       class="w-4 h-4 text-purple-600 bg-slate-50 border-slate-300 rounded focus:ring-purple-500 focus:ring-2"/>
+                <span>Subcuenta activa</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="flex gap-3 mt-6">
+            <button type="submit"
+                    [disabled]="subaccountForm.invalid"
+                    class="flex-1 px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-lg hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+              @if (showSubaccountCreateModal()) { Crear Subcuenta }
+              @else { Guardar Cambios }
+            </button>
+            <button type="button" (click)="closeSubaccountModals()"
+                    class="flex-1 px-4 py-2 bg-slate-100 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-200 transition-colors">
+              Cancelar
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+}

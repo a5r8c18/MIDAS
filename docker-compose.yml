@@ -1,0 +1,88 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexum-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nexum_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nexum1234}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./NEXUM_TG_backend/nexum/src/seed.ts:/docker-entrypoint-initdb.d/seed.ts
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./NEXUM_TG_backend/nexum
+      dockerfile: Dockerfile
+    container_name: nexum-api
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${DB_PASSWORD:-nexum1234}
+      DB_NAME: nexum_db
+      DB_SYNCHRONIZE: false
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key-change-this}
+      NODE_ENV: production
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Frontend
+  frontend:
+    build:
+      context: ./NEXUM_TG_frontend/nexum
+      dockerfile: Dockerfile
+    container_name: nexum-web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # Nginx Reverse Proxy with HTTPS
+  nginx:
+    image: nginx:alpine
+    container_name: nexum-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - frontend
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  default:
+    name: nexum-network

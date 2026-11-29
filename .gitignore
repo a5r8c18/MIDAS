@@ -1,0 +1,19 @@
+# === Documentos pesados: no van al repo ===
+/*.xlsx
+/*.xls
+/*.pdf
+/*.PDF
+/*.dbf
+nul
+
+# === Herramientas / logs ===
+.deep-copilot/
+
+# === Backups de lockfiles ===
+pnpm-lock.yaml.*
+package-lock.json.*
+
+# === Variables de entorno ===
+.env
+.env.*
+!.env.example

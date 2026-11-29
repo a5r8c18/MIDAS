@@ -1,0 +1,246 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-orange-100 rounded-xl">
+        <svg class="w-5 h-5 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Configuración de Almacenes</h2>
+        <p class="text-xs text-slate-500">Gestiona los almacenes físicos de la empresa</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <button (click)="openCreate()"
+              class="flex items-center gap-2 px-4 py-2 bg-orange-600 text-white text-sm font-medium rounded-xl hover:bg-orange-700 transition-colors shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Nuevo Almacén
+      </button>
+    </div>
+  </div>
+
+  <!-- Buscador -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+    <div class="flex items-center gap-3">
+      <div class="flex-1">
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value)"
+               placeholder="Buscar por nombre, código o dirección..."
+               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent transition-all"/>
+      </div>
+    </div>
+  </div>
+
+  <!-- Estado cargando -->
+  @if (isLoading()) {
+    <div class="flex items-center justify-center py-20">
+      <div class="flex flex-col items-center gap-3 text-slate-500">
+        <svg class="w-8 h-8 animate-spin text-orange-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span class="text-sm">Cargando almacenes...</span>
+      </div>
+    </div>
+  }
+
+  <!-- Estado error -->
+  @if (hasError() && !isLoading()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>No se pudo conectar con el servidor.</span>
+      <button (click)="loadWarehouses()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Grid de tarjetas -->
+  @if (!isLoading()) {
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-6">
+      @for (w of pagedWarehouses; track $index) {
+        <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-5 hover:shadow-lg transition-all">
+          <div class="flex items-start justify-between mb-3">
+            <div class="w-12 h-12 bg-gradient-to-br from-orange-100 to-orange-200 rounded-xl flex items-center justify-center">
+              <span class="text-lg font-bold text-orange-600">{{ w.name.charAt(0).toUpperCase() }}</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button (click)="toggleWarehouseStatus(w)"
+                      class="p-1.5 rounded-lg transition-colors"
+                      [class.text-slate-400]="!w.isActive"
+                      [class.text-green-600]="w.isActive"
+                      [class.hover:text-green-700]="w.isActive"
+                      [class.hover:text-orange-600]="!w.isActive"
+                      [class.hover:bg-green-50]="w.isActive"
+                      [class.hover:bg-orange-50]="!w.isActive">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+              </button>
+              <button (click)="openEdit(w)"
+                      class="p-1.5 text-slate-400 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                </svg>
+              </button>
+              <button (click)="deleteWarehouse(w)"
+                      class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <h3 class="font-semibold text-slate-800 mb-1 truncate">{{ w.name }}</h3>
+          <div class="space-y-1 text-xs text-slate-500">
+            <p class="truncate">Código: {{ w.code }}</p>
+            @if (w.address) {
+              <p class="truncate">{{ w.address }}</p>
+            }
+            <div class="flex items-center gap-1">
+              <span class="w-2 h-2 rounded-full"
+                    [class.bg-green-500]="w.isActive"
+                    [class.bg-red-500]="!w.isActive"></span>
+              <span [class.text-green-600]="w.isActive" [class.text-red-600]="!w.isActive">
+                {{ w.isActive ? 'Activo' : 'Inactivo' }}
+              </span>
+            </div>
+            <p class="text-slate-400">Creado: {{ formatDate(w.createdAt) }}</p>
+          </div>
+        </div>
+      }
+    </div>
+
+    <!-- Paginación -->
+    @if (paginationConfig.totalPages > 1) {
+      <app-pagination [config]="paginationConfig" (pageChange)="onPageChange($event)"></app-pagination>
+    }
+
+    <!-- Estado vacío -->
+    @if (filteredWarehouses.length === 0 && !isLoading()) {
+      <div class="text-center py-20">
+        <div class="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+          <svg class="w-8 h-8 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+          </svg>
+        </div>
+        <h3 class="text-lg font-medium text-slate-700 mb-2">No se encontraron almacenes</h3>
+        <p class="text-sm text-slate-500 mb-4">
+          @if (searchTerm()) {
+            No hay resultados para "{{ searchTerm() }}"
+          } @else {
+            No hay almacenes registrados
+          }
+        </p>
+      </div>
+    }
+  }
+
+  <!-- Modal Crear -->
+  @if (isCreateOpen()) {
+    <app-modal [isOpen]="isCreateOpen()" (closeEvent)="closeCreate()" (confirmEvent)="createWarehouse()" title="Crear Nuevo Almacén" confirmText="Crear Almacén" confirmButtonClass="bg-orange-600 hover:bg-orange-700">
+      <div class="p-6">
+        <h3 class="text-lg font-semibold text-slate-800 mb-4">Crear Nuevo Almacén</h3>
+        <form class="space-y-4" (ngSubmit)="createWarehouse()">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Nombre *</label>
+            <input type="text"
+                   [(ngModel)]="formData().name"
+                   name="name"
+                   required
+                   placeholder="Ej: Almacén Principal"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Código *</label>
+            <input type="text"
+                   [(ngModel)]="formData().code"
+                   name="code"
+                   required
+                   placeholder="Ej: ALM001"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Dirección</label>
+            <textarea [(ngModel)]="formData().address"
+                      name="address"
+                      rows="3"
+                      placeholder="Dirección completa del almacén"
+                      class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent resize-none"></textarea>
+          </div>
+        </form>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal Editar -->
+  @if (isEditOpen()) {
+    <app-modal [isOpen]="isEditOpen()" (closeEvent)="closeEdit()" (confirmEvent)="updateWarehouse()" title="Editar Almacén" confirmText="Actualizar Almacén" confirmButtonClass="bg-orange-600 hover:bg-orange-700">
+      <div class="p-6">
+        <h3 class="text-lg font-semibold text-slate-800 mb-4">Editar Almacén</h3>
+        <form class="space-y-4" (ngSubmit)="updateWarehouse()">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Nombre *</label>
+            <input type="text"
+                   [(ngModel)]="formData().name"
+                   name="name"
+                   required
+                   placeholder="Ej: Almacén Principal"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Código *</label>
+            <input type="text"
+                   [(ngModel)]="formData().code"
+                   name="code"
+                   required
+                   placeholder="Ej: ALM001"
+                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent"/>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Dirección</label>
+            <textarea [(ngModel)]="formData().address"
+                      name="address"
+                      rows="3"
+                      placeholder="Dirección completa del almacén"
+                      class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-transparent resize-none"></textarea>
+          </div>
+          <div class="flex gap-3 pt-4">
+            <button type="button"
+                    (click)="closeEdit()"
+                    class="flex-1 px-4 py-2 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+              Cancelar
+            </button>
+            <button type="submit"
+                    class="flex-1 px-4 py-2 bg-orange-600 text-white text-sm font-medium rounded-lg hover:bg-orange-700 transition-colors">
+              Actualizar Almacén
+            </button>
+          </div>
+        </form>
+      </div>
+    </app-modal>
+  }
+</div>

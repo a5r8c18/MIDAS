@@ -1,0 +1,531 @@
+<div class="p-6 bg-gradient-to-br from-slate-50 to-slate-100 min-h-screen">
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border transition-all"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div class="flex items-center gap-3">
+      <div class="p-2 bg-blue-100 rounded-xl">
+        <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="text-xl font-semibold text-slate-800">Facturación</h2>
+        <p class="text-xs text-slate-500">Gestión de facturas y comprobantes</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <button (click)="openCreate()"
+              class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-xl hover:bg-blue-700 transition-colors shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Nueva Factura
+      </button>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+    <div class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-[200px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Buscar</label>
+        <input type="text"
+               [value]="searchTerm()"
+               (input)="searchTerm.set($any($event.target).value); applyFilters()"
+               placeholder="Cliente o número de factura..."
+               class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"/>
+      </div>
+      <div class="min-w-[150px] space-y-1">
+        <label class="text-xs font-medium text-slate-600">Estado</label>
+        <select [value]="statusFilter()"
+                (change)="statusFilter.set($any($event.target).value); applyFilters()"
+                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
+          <option value="">Todos los estados</option>
+          <option value="pending">Pendiente</option>
+          <option value="partial">Cobro parcial</option>
+          <option value="paid">Pagada</option>
+          <option value="cancelled">Anulada</option>
+        </select>
+      </div>
+      <div class="flex gap-2">
+        <button (click)="resetFilters()"
+                class="px-4 py-2 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+          Limpiar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Estado cargando -->
+  @if (isLoading()) {
+    <div class="flex items-center justify-center py-20">
+      <div class="flex flex-col items-center gap-3 text-slate-500">
+        <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+        </svg>
+        <span class="text-sm">Cargando facturas...</span>
+      </div>
+    </div>
+  }
+
+  <!-- Estado error -->
+  @if (hasError() && !isLoading()) {
+    <div class="flex items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-xl mb-6 text-red-700 text-sm">
+      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>No se pudo conectar con el servidor.</span>
+      <button (click)="loadInvoices()" class="ml-auto font-medium underline">Reintentar</button>
+    </div>
+  }
+
+  <!-- Tabla -->
+  @if (!isLoading()) {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Nº Factura</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Cliente</th>
+              <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Fecha</th>
+              <th class="px-5 py-3 text-right text-xs font-medium text-slate-700 uppercase tracking-wider">Total</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Estado</th>
+              <th class="px-5 py-3 text-center text-xs font-medium text-slate-700 uppercase tracking-wider">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            @for (invoice of pagedInvoices(); track invoice.id) {
+              <tr class="hover:bg-slate-50/50 transition-colors">
+                <td class="px-5 py-4">
+                  <span class="text-sm font-medium text-slate-900 font-mono">{{ invoice.invoiceNumber }}</span>
+                </td>
+                <td class="px-5 py-4">
+                  <div class="text-sm font-medium text-slate-700">{{ invoice.customerName }}</div>
+                  @if (invoice.customerId) {
+                    <div class="text-xs text-slate-500">{{ invoice.customerId }}</div>
+                  }
+                </td>
+                <td class="px-5 py-4">
+                  <span class="text-sm text-slate-600">{{ formatDate(invoice.date) }}</span>
+                </td>
+                <td class="px-5 py-4">
+                  <span class="text-sm font-semibold text-slate-900">${{ invoice.total | number:'1.2-2' }}</span>
+                </td>
+                <td class="px-5 py-4 text-center">
+                  <span class="inline-flex px-2 py-1 text-xs font-medium rounded-full"
+                        [class]="getStatusClass(invoice.status)">
+                    {{ getStatusLabel(invoice.status) }}
+                  </span>
+                </td>
+                <td class="px-5 py-4">
+                  <div class="flex justify-center gap-1">
+                    <!-- PDF -->
+                    <button (click)="downloadPDF(invoice)"
+                            class="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Descargar PDF">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+                      </svg>
+                    </button>
+                    <!-- Ver detalle -->
+                    <button (click)="openView(invoice)"
+                            class="p-1.5 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="Ver detalle">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                      </svg>
+                    </button>
+                    @if (invoice.status === 'pending') {
+                      <button (click)="updateStatus(invoice, 'paid')"
+                              class="p-1.5 text-green-600 hover:text-green-700 hover:bg-green-50 rounded-lg transition-colors"
+                              title="Marcar como pagada">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                      </button>
+                      <button (click)="updateStatus(invoice, 'cancelled')"
+                              class="p-1.5 text-orange-600 hover:text-orange-700 hover:bg-orange-50 rounded-lg transition-colors"
+                              title="Anular">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                      </button>
+                    }
+                    @if (invoice.status === 'cancelled') {
+                      <button (click)="restoreAnnulment(invoice)"
+                              class="p-1.5 text-teal-600 hover:text-teal-700 hover:bg-teal-50 rounded-lg transition-colors"
+                              title="Cancelar anulación">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/>
+                        </svg>
+                      </button>
+                    }
+                    <button (click)="deleteInvoice(invoice)"
+                            class="p-1.5 text-red-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Eliminar">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+            @empty {
+              <tr>
+                <td colspan="6" class="px-5 py-16 text-center">
+                  <div class="flex flex-col items-center gap-2 text-slate-400">
+                    <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                            d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                    </svg>
+                    <p class="text-sm font-medium">No hay facturas registradas</p>
+                    <p class="text-xs">Crea tu primera factura para comenzar</p>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Paginación -->
+      @if (paginationConfig().totalPages > 1) {
+        <div class="mt-6">
+          <app-pagination [config]="paginationConfig()" (pageChange)="onPageChange($event)" />
+        </div>
+      }
+    </div>
+  }
+
+  <!-- Modal Ver detalle de factura -->
+  @if (isViewOpen()) {
+    <app-modal [isOpen]="isViewOpen()" [title]="'Detalle de Factura'"
+               [confirmText]="'Cerrar'" (closeEvent)="closeView()" (confirmEvent)="closeView()"
+               maxWidthClass="max-w-5xl">
+      @if (viewLoading()) {
+        <div class="flex justify-center py-8 text-sm text-slate-500">Cargando detalle...</div>
+      } @else if (viewInvoice()) {
+        <div class="space-y-6 text-sm">
+          <!-- Cabecera -->
+          <div class="bg-slate-50 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 justify-items-center text-center">
+            <p><span class="font-medium">N°:</span> {{ viewInvoice().invoiceNumber }}</p>
+            <p><span class="font-medium">Cliente:</span> {{ viewInvoice().customerName }}</p>
+            <p><span class="font-medium">NIT:</span> {{ viewInvoice().customerNit || '-' }}</p>
+            <p><span class="font-medium">Fecha:</span> {{ formatDate(viewInvoice().date) }}</p>
+            <p><span class="font-medium">Dirección:</span> {{ viewInvoice().customerAddress || '-' }}</p>
+            <p><span class="font-medium">Teléfono:</span> {{ viewInvoice().customerPhone || '-' }}</p>
+            <p><span class="font-medium">Estado:</span> {{ getStatusLabel(viewInvoice().status) }}</p>
+            <p><span class="font-medium">Notas:</span> {{ viewInvoice().notes || '-' }}</p>
+            @if (viewInvoice().deletedAt) {
+              <p class="col-span-full">
+                <span class="inline-block px-2 py-1 rounded text-xs font-medium bg-red-100 text-red-700">
+                  Registro eliminado — vista de solo lectura
+                </span>
+              </p>
+            }
+          </div>
+
+          <!-- Líneas -->
+          <div>
+            <h4 class="font-semibold text-slate-700 mb-2">Líneas de la factura</h4>
+            <div class="border border-slate-200 rounded-lg overflow-hidden">
+              <table class="w-full text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-500">
+                  <tr>
+                    <th class="text-left px-3 py-2">Código</th>
+                    <th class="text-left px-3 py-2">Descripción</th>
+                    <th class="text-center px-3 py-2">Cant.</th>
+                    <th class="text-right px-3 py-2">Precio</th>
+                    <th class="text-right px-3 py-2">Importe</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (item of (viewInvoice().items || []); track item.id) {
+                    <tr class="border-t border-slate-100">
+                      <td class="px-3 py-1.5 font-mono">{{ item.productCode || '-' }}</td>
+                      <td class="px-3 py-1.5">{{ item.description }}</td>
+                      <td class="px-3 py-1.5 text-center">{{ item.quantity }}</td>
+                      <td class="px-3 py-1.5 text-right">{{ formatCurrency(item.unitPrice) }}</td>
+                      <td class="px-3 py-1.5 text-right font-medium">{{ formatCurrency(item.amount) }}</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">Sin líneas</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Totales -->
+          <div class="flex justify-end">
+            <div class="w-64 space-y-1 text-sm">
+              <div class="flex justify-between text-slate-600"><span>Subtotal</span><span class="font-medium">{{ formatCurrency(viewInvoice().subtotal) }}</span></div>
+              <div class="flex justify-between text-slate-600"><span>Descuento</span><span class="font-medium text-red-600">-{{ formatCurrency(viewInvoice().discount) }}</span></div>
+              <div class="flex justify-between text-slate-600"><span>Impuesto ({{ viewInvoice().taxRate }}%)</span><span class="font-medium">{{ formatCurrency(viewInvoice().taxAmount) }}</span></div>
+              <div class="flex justify-between border-t border-slate-200 pt-2 text-base"><span class="font-semibold">Total</span><span class="font-bold text-blue-700">{{ formatCurrency(viewInvoice().total) }}</span></div>
+            </div>
+          </div>
+
+          <!-- Comprobantes contables (solo el de VENTA) -->
+          <div class="space-y-3">
+            @if (viewInvoice().vouchers?.length) {
+              <h4 class="font-semibold text-slate-700">Comprobante(s) contable(s)</h4>
+              @for (v of viewInvoice().vouchers; track v.id) {
+                <div class="border border-slate-200 rounded-lg overflow-hidden">
+                  <div class="px-3 py-2 bg-slate-50 flex justify-between text-xs text-slate-600">
+                    <span class="font-mono font-semibold">{{ v.voucherNumber }}</span>
+                    <span>{{ formatDate(v.date) }} · {{ v.description }}</span>
+                  </div>
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-xs min-w-[500px]">
+                      <thead class="border-b border-slate-200 text-slate-500">
+                        <tr>
+                          <th class="text-left px-3 py-1.5">Cuenta</th>
+                          <th class="text-left px-3 py-1.5">Subcuenta</th>
+                          <th class="text-right px-3 py-1.5">Debe</th>
+                          <th class="text-right px-3 py-1.5">Haber</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (l of (v.lines || []); track l.id) {
+                          <tr class="border-t border-slate-100">
+                            <td class="px-3 py-1.5">{{ l.accountCode }} {{ l.accountName }}</td>
+                            <td class="px-3 py-1.5">{{ l.subaccountCode ? l.subaccountCode + ' ' + (l.subaccountName || '') : '-' }}</td>
+                            <td class="px-3 py-1.5 text-right">{{ formatCurrency(l.debit) }}</td>
+                            <td class="px-3 py-1.5 text-right">{{ formatCurrency(l.credit) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              }
+            } @else {
+              <p class="text-xs text-slate-500">Sin comprobante contable asociado.</p>
+            }
+          </div>
+        </div>
+      }
+    </app-modal>
+  }
+
+  <!-- Modal Crear -->
+  @if (isCreateOpen()) {
+    <app-modal [isOpen]="isCreateOpen()" (closeEvent)="closeCreate()" (confirmEvent)="createInvoice()" title="Crear Nueva Factura" [confirmText]="saving() ? 'Guardando...' : 'Crear Factura'" confirmButtonClass="bg-blue-600 hover:bg-blue-700" maxWidthClass="max-w-4xl">
+      <div class="space-y-4" appEnterAsTab>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="relative sm:col-span-2">
+            <label class="block text-sm font-medium text-slate-700 mb-1">Cliente/Entidad *</label>
+            <input [(ngModel)]="customerQuery" name="invoiceCustomer" (focus)="customerDrop.set(true)" (blur)="onCustomerBlur()"
+                   placeholder="Filtrar o crear cliente/entidad" autocomplete="off"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            @if (customerDrop()) {
+              <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                @for (c of filteredCustomers(customerQuery); track c.id) {
+                  <button type="button" (mousedown)="selectCustomer(c)"
+                          class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 transition-colors text-slate-900">
+                    {{ c.name }}
+                    @if (c.taxId) { <span class="text-xs text-slate-500">· {{ c.taxId }}</span> }
+                  </button>
+                }
+                @if (customerQuery.trim() && !filteredCustomers(customerQuery).some(c => c.name.toLowerCase() === customerQuery.trim().toLowerCase())) {
+                  <button type="button" (mousedown)="createCustomerInline()"
+                          class="w-full text-left px-3 py-2 text-sm text-blue-600 hover:bg-blue-50 transition-colors font-medium">
+                    + Crear "{{ customerQuery.trim() }}"
+                  </button>
+                }
+                @if (!filteredCustomers(customerQuery).length && !customerQuery.trim()) {
+                  <div class="px-3 py-2 text-sm text-slate-500">Sin clientes registrados</div>
+                }
+              </div>
+            }
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Fecha *</label>
+            <input type="date" [(ngModel)]="invoiceForm.date" name="invoiceDate"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Dirección del cliente</label>
+            <input [(ngModel)]="invoiceForm.customerAddress" name="customerAddress"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Teléfono del cliente</label>
+            <input [(ngModel)]="invoiceForm.customerPhone" name="customerPhone"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Impuesto %</label>
+            <input type="number" step="0.01" min="0" [(ngModel)]="invoiceForm.taxRate" name="taxRate"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+
+        <!-- Líneas -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <label class="text-sm font-medium text-slate-700">Detalle de la factura *</label>
+            <button type="button" (click)="addItem()"
+                    class="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 font-medium">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              Añadir línea
+            </button>
+          </div>
+          <div class="border border-slate-200 rounded-lg">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50">
+                <tr>
+                  <th class="text-left px-3 py-2 font-medium text-slate-600">Descripción</th>
+                  <th class="text-right px-3 py-2 font-medium text-slate-600 w-24">Cant.</th>
+                  <th class="text-right px-3 py-2 font-medium text-slate-600 w-32">Precio</th>
+                  <th class="text-right px-3 py-2 font-medium text-slate-600 w-32">Importe</th>
+                  <th class="w-10"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                @for (item of invoiceItems(); track $index) {
+                  <tr>
+                    <td class="px-2 py-1 relative">
+                      <input [value]="item.description" name="desc{{$index}}" placeholder="Buscar producto o escribir descripción..."
+                             autocomplete="off"
+                             (input)="onProductInput(item, $index, $any($event.target).value)"
+                             (focus)="item.productQuery = item.description; productDropIndex.set($index)" (blur)="onProductBlur()"
+                             class="w-full border-0 bg-transparent px-1 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 rounded" />
+                      @if (productDropIndex() === $index && filteredProducts(item.productQuery ?? '').length) {
+                        <div class="absolute z-20 mt-1 left-0 w-72 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+                          @for (p of filteredProducts(item.productQuery ?? ''); track p.productCode) {
+                            <button type="button" (mousedown)="selectProduct(item, p)"
+                                    class="w-full text-left px-3 py-2 text-sm hover:bg-blue-50 transition-colors">
+                              <div class="font-medium text-slate-900">{{ p.productName }}</div>
+                              <div class="text-xs text-slate-500">{{ p.productCode }} · ${{ p.defaultUnitPrice | number:'1.2-2' }}</div>
+                            </button>
+                          }
+                        </div>
+                      }
+                    </td>
+                    <td class="px-2 py-1">
+                      <input type="number" min="0" step="1" [(ngModel)]="item.quantity" name="qty{{$index}}"
+                             class="w-full border-0 bg-transparent px-1 py-1.5 text-sm text-right focus:outline-none focus:ring-1 focus:ring-blue-500 rounded" />
+                    </td>
+                    <td class="px-2 py-1">
+                      <input type="number" min="0" step="0.01" [(ngModel)]="item.unitPrice" name="price{{$index}}"
+                             class="w-full border-0 bg-transparent px-1 py-1.5 text-sm text-right focus:outline-none focus:ring-1 focus:ring-blue-500 rounded" />
+                    </td>
+                    <td class="px-3 py-1 text-right text-sm font-medium text-slate-700">${{ itemAmount(item) | number:'1.2-2' }}</td>
+                    <td class="px-2 py-1 text-center">
+                      <button type="button" (click)="removeItem($index)" class="text-red-400 hover:text-red-600" title="Quitar">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Totales -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Descuento</label>
+            <input type="number" step="0.01" min="0" [(ngModel)]="invoiceForm.discount" name="discount"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <label class="block text-sm font-medium text-slate-700 mt-3 mb-1">Notas</label>
+            <textarea [(ngModel)]="invoiceForm.notes" name="invoiceNotes" rows="2"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+          </div>
+          <div class="bg-slate-50 rounded-lg p-4 space-y-1.5 text-sm">
+            <div class="flex justify-between"><span class="text-slate-500">Subtotal</span><span class="font-medium">${{ invoiceSubtotal() | number:'1.2-2' }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Impuesto ({{ invoiceForm.taxRate }}%)</span><span class="font-medium">${{ invoiceTax() | number:'1.2-2' }}</span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Descuento</span><span class="font-medium text-red-600">-${{ invoiceForm.discount | number:'1.2-2' }}</span></div>
+            <div class="flex justify-between pt-1.5 border-t border-slate-200"><span class="font-semibold">Total</span><span class="font-bold text-blue-700 text-base">${{ invoiceTotal() | number:'1.2-2' }}</span></div>
+          </div>
+        </div>
+
+        @if (formError()) {
+          <p class="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{{ formError() }}</p>
+        }
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal: Crear Cliente -->
+  @if (isCustomerModalOpen()) {
+    <app-modal [isOpen]="isCustomerModalOpen()" title="Nuevo Cliente/Entidad" confirmText="Guardar"
+               confirmButtonClass="bg-blue-600 hover:bg-blue-700" maxWidthClass="max-w-2xl"
+               (closeEvent)="isCustomerModalOpen.set(false)" (confirmEvent)="saveCustomerInline()">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Codigo</label>
+          <input type="text" value="CLE-(auto)" readonly class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 text-slate-500 font-mono"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Codigo REEUP</label>
+          <input type="text" [(ngModel)]="newCustomerForm.reeupCode" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1 sm:col-span-2">
+          <label class="text-xs font-semibold text-slate-700">Nombre <span class="text-red-500">*</span></label>
+          <input type="text" [(ngModel)]="newCustomerForm.name" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Abreviatura</label>
+          <input type="text" [(ngModel)]="newCustomerForm.abbreviation" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">NIT</label>
+          <input type="text" [(ngModel)]="newCustomerForm.taxId" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">IRCC</label>
+          <input type="text" [(ngModel)]="newCustomerForm.ircc" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Telefono</label>
+          <input type="text" [(ngModel)]="newCustomerForm.phone" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Email</label>
+          <input type="email" [(ngModel)]="newCustomerForm.email" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Provincia</label>
+          <input type="text" [(ngModel)]="newCustomerForm.province" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-semibold text-slate-700">Pais</label>
+          <input type="text" [(ngModel)]="newCustomerForm.country" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+        <div class="space-y-1 sm:col-span-2">
+          <label class="text-xs font-semibold text-slate-700">Direccion</label>
+          <input type="text" [(ngModel)]="newCustomerForm.address" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+        </div>
+      </div>
+    </app-modal>
+  }
+
+</div>
