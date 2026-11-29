@@ -77,6 +77,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Run database migrations
+        run: pnpm migration:run
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USERNAME: postgres
+          DB_PASSWORD: test_password
+          DB_NAME: nexum_test_db
+
       - name: Run unit tests
         run: pnpm test
         env:
