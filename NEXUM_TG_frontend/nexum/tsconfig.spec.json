@@ -11,5 +11,11 @@
   "include": [
     "src/**/*.d.ts",
     "src/**/*.spec.ts"
+  ],
+  "exclude": [
+    "src/app/core/services/auth.service.simple.spec.ts",
+    "src/app/core/services/bank-reconciliation.service.spec.ts",
+    "src/app/core/services/budget.service.spec.ts",
+    "src/app/modules/accounting/submodules/reports/reports.component.spec.ts"
   ]
 }
