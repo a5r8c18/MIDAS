@@ -17,24 +17,23 @@ import { LeaveRequest } from '../entities/leave-request.entity';
 /**
  * Auditoría RRHH — puntos 2 y 3.
  *
- * Punto 2: los actos de administración (generar, procesar, pagar o anular
- * nóminas, aprobar licencias, dar de alta/baja fichas y consultar reportes
- * salariales) quedan reservados a SUPERADMIN/ADMIN mediante `@Roles` de
- * método, que el guard resuelve con getAllAndOverride por encima del de la
- * clase. La metadata es la misma que lee RolesGuard en ejecución.
+ * Punto 2: las operaciones de RRHH y nómina quedan disponibles para los
+ * roles autenticados (SUPERADMIN, ADMIN y USER) mediante `@Roles`, que el
+ * guard resuelve con getAllAndOverride por encima del de la clase. La
+ * metadata es la misma que lee RolesGuard en ejecución.
  *
  * Punto 3: ni un trabajador ni una licencia con líneas de nómina pueden
  * borrarse físicamente — se perdería el saldo de apertura del submayor o la
  * referencia del control de doble pago.
  */
-const ADMIN = [UserRole.SUPERADMIN, UserRole.ADMIN];
+const ALL_ROLES = [UserRole.SUPERADMIN, UserRole.ADMIN, UserRole.USER];
 
 function rolesOf(target: object): UserRole[] | undefined {
   return Reflect.getMetadata('roles', target);
 }
 
-describe('Permisos de administración sobre RRHH y nómina', () => {
-  it('toda la mutación de nóminas exige administrador', () => {
+describe('Permisos sobre RRHH y nómina', () => {
+  it('toda la mutación de nóminas exige rol autenticado', () => {
     for (const method of [
       'create',
       'generate',
@@ -48,42 +47,38 @@ describe('Permisos de administración sobre RRHH y nómina', () => {
       'markAsPaid',
       'cancel',
     ] as const) {
-      expect(rolesOf(PayrollController.prototype[method])).toEqual(ADMIN);
+      expect(rolesOf(PayrollController.prototype[method])).toEqual(ALL_ROLES);
     }
   });
 
   it('la consulta de nóminas queda abierta al rol de usuario', () => {
     // Sin metadata de método, el guard aplica el de la clase (los tres roles).
     expect(rolesOf(PayrollController.prototype.findAll)).toBeUndefined();
-    expect(rolesOf(PayrollController)).toEqual([
-      UserRole.SUPERADMIN,
-      UserRole.ADMIN,
-      UserRole.USER,
-    ]);
+    expect(rolesOf(PayrollController)).toEqual(ALL_ROLES);
   });
 
-  it('aprobar o borrar una licencia exige administrador; solicitarla no', () => {
-    expect(rolesOf(LeavesController.prototype.setStatus)).toEqual(ADMIN);
-    expect(rolesOf(LeavesController.prototype.remove)).toEqual(ADMIN);
+  it('aprobar o borrar una licencia exige rol autenticado; solicitarla no', () => {
+    expect(rolesOf(LeavesController.prototype.setStatus)).toEqual(ALL_ROLES);
+    expect(rolesOf(LeavesController.prototype.remove)).toEqual(ALL_ROLES);
     expect(rolesOf(LeavesController.prototype.create)).toBeUndefined();
   });
 
-  it('la gestión contractual exige administrador', () => {
-    expect(rolesOf(ContractsController.prototype.create)).toEqual(ADMIN);
-    expect(rolesOf(ContractsController.prototype.update)).toEqual(ADMIN);
-    expect(rolesOf(ContractsController.prototype.remove)).toEqual(ADMIN);
+  it('la gestión contractual exige rol autenticado', () => {
+    expect(rolesOf(ContractsController.prototype.create)).toEqual(ALL_ROLES);
+    expect(rolesOf(ContractsController.prototype.update)).toEqual(ALL_ROLES);
+    expect(rolesOf(ContractsController.prototype.remove)).toEqual(ALL_ROLES);
   });
 
-  it('altas, bajas y historial salarial del expediente exigen administrador', () => {
-    expect(rolesOf(HrController.prototype.createEmployee)).toEqual(ADMIN);
-    expect(rolesOf(HrController.prototype.updateEmployee)).toEqual(ADMIN);
-    expect(rolesOf(HrController.prototype.deleteEmployee)).toEqual(ADMIN);
-    expect(rolesOf(HrController.prototype.getSalaryHistory)).toEqual(ADMIN);
+  it('altas, bajas y historial salarial del expediente exigen rol autenticado', () => {
+    expect(rolesOf(HrController.prototype.createEmployee)).toEqual(ALL_ROLES);
+    expect(rolesOf(HrController.prototype.updateEmployee)).toEqual(ALL_ROLES);
+    expect(rolesOf(HrController.prototype.deleteEmployee)).toEqual(ALL_ROLES);
+    expect(rolesOf(HrController.prototype.getSalaryHistory)).toEqual(ALL_ROLES);
     expect(rolesOf(HrController.prototype.findAllEmployees)).toBeUndefined();
   });
 
-  it('los reportes salariales no admiten el rol de usuario', () => {
-    expect(rolesOf(HrReportController)).toEqual(ADMIN);
+  it('los reportes salariales admiten todos los roles autenticados', () => {
+    expect(rolesOf(HrReportController)).toEqual(ALL_ROLES);
   });
 });
 
