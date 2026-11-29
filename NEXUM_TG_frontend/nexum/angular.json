@@ -77,12 +77,6 @@
                 "test": {
           "builder": "@angular/build:unit-test",
           "options": {
-            "exclude": [
-              "src/app/core/services/auth.service.simple.spec.ts",
-              "src/app/core/services/bank-reconciliation.service.spec.ts",
-              "src/app/core/services/budget.service.spec.ts",
-              "src/app/modules/accounting/submodules/reports/reports.component.spec.ts"
-            ],
             "setupFiles": [
               "src/test-setup.ts"
             ]

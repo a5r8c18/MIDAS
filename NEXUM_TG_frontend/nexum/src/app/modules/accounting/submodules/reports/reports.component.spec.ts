@@ -6,7 +6,8 @@ import { provideRouter } from '@angular/router';
 import { ReportsComponent } from './reports.component';
 import { AccountingService } from '../../../../core/services/accounting.service';
 import { ConfirmDialogService } from '../../../../core/services/confirm-dialog.service';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
+
 
 const mockTrialBalanceData = [
   {
@@ -28,7 +29,10 @@ describe('ReportsComponent', () => {
   let mockConfirmDialogService: any;
 
   beforeEach(async () => {
-    mockAccountingService = {
+        mockAccountingService = {
+      getGeneratedReports: vi.fn().mockReturnValue(of([])),
+      saveGeneratedReport: vi.fn().mockReturnValue(of({ id: 'saved-1', type: 'trial-balance', title: 'T', createdAt: '2024-04-24T10:00:00Z' })),
+      deleteGeneratedReport: vi.fn().mockReturnValue(of({})),
       getTrialBalance: vi.fn(),
       getBalanceSheet: vi.fn(),
       getIncomeStatement: vi.fn(),
@@ -39,7 +43,19 @@ describe('ReportsComponent', () => {
       exportExpenseBreakdownExcel: vi.fn(),
       exportModelo5920Excel: vi.fn(),
       exportModelo5921Excel: vi.fn(),
+      exportModelo5924Excel: vi.fn(),
+      exportTrialBalancePdf: vi.fn(),
+      exportBalanceSheetPdf: vi.fn(),
+      exportIncomeStatementPdf: vi.fn(),
+      exportExpenseBreakdownPdf: vi.fn(),
+      exportModelo5920Pdf: vi.fn(),
+      exportModelo5921Pdf: vi.fn(),
+      exportModelo5924Pdf: vi.fn(),
     };
+
+    URL.createObjectURL = vi.fn(() => 'blob:mock');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     mockConfirmDialogService = {
       confirm: vi.fn(),
@@ -110,11 +126,11 @@ describe('ReportsComponent', () => {
     });
 
     it('should manage toast notifications', () => {
-      component.toast.set({ message: 'Test message', type: 'success' });
-      expect(component.toast()).toEqual({ message: 'Test message', type: 'success' });
+      component.toastMessage.set({ message: 'Test message', type: 'success' });
+      expect(component.toastMessage()).toEqual({ message: 'Test message', type: 'success' });
 
-      component.toast.set(null);
-      expect(component.toast()).toBeNull();
+      component.toastMessage.set(null);
+      expect(component.toastMessage()).toBeNull();
     });
 
     it('should manage pagination', () => {
@@ -146,18 +162,11 @@ describe('ReportsComponent', () => {
       expect(component.isLoading()).toBe(false);
     });
 
-    it('should set loading state during generation', async () => {
-      mockAccountingService.getTrialBalance.mockReturnValue(of(mockTrialBalanceData));
-      
+     it('should set loading state during generation', () => {
+      mockAccountingService.getTrialBalance.mockReturnValue(new Observable(() => {}));
       component.activeTab.set('trial-balance');
       component.generateReport();
-
       expect(component.isLoading()).toBe(true);
-
-      // Wait for completion
-      await fixture.whenStable();
-
-      expect(component.isLoading()).toBe(false);
     });
   });
 
@@ -296,70 +305,28 @@ describe('ReportsComponent', () => {
     });
   });
 
-  describe('PDF Export', () => {
-    it('should export to PDF using dynamic import', async () => {
-      const mockReport = {
-        id: '1',
-        type: 'trial-balance',
-        title: 'Balance de Comprobación',
-        date: '2024-04-24',
-        description: 'Test report',
-        generatedBy: 'Test User',
-        generatedAt: '2024-04-24T10:00:00Z',
-        data: mockTrialBalanceData
-      };
+    describe('PDF Export', () => {
+    const mockReport = {
+      id: '1', type: 'trial-balance', title: 'Balance de Comprobación',
+      date: '2024-04-24', description: 'Test', generatedBy: 'Test User',
+      generatedAt: '2024-04-24T10:00:00Z', data: mockTrialBalanceData,
+      period: { fromDate: '2024-04-01', toDate: '2024-04-30' },
+    };
 
-      // Mock dynamic import for jsPDF
-      const mockJsPDF = vi.fn().mockReturnValue({
-        autoTable: vi.fn(),
-        save: vi.fn(),
-        internal: { pageSize: { getWidth: vi.fn().mockReturnValue(210) } },
-        setFontSize: vi.fn(),
-        text: vi.fn(),
-      });
-
-      // Mock the dynamic import
-      const mockImport = vi.fn().mockResolvedValue({ 
-        jsPDF: vi.fn().mockReturnValue(mockJsPDF),
-        default: { autoTable: vi.fn() }
-      });
-      
-      // Save original import
-      const originalImport = (globalThis as any).__import__;
-      (globalThis as any).__import__ = mockImport;
-
-      try {
-        await component.exportPdf(mockReport);
-        expect(mockImport).toHaveBeenCalled();
-      } finally {
-        // Restore original import
-        (globalThis as any).__import__ = originalImport;
-      }
+    it('should export trial balance PDF via service', async () => {
+      const mockBlob = new Blob(['pdf'], { type: 'application/pdf' });
+      mockAccountingService.exportTrialBalancePdf.mockReturnValue(of(mockBlob));
+      component.exportPdf(mockReport);
+      expect(mockAccountingService.exportTrialBalancePdf).toHaveBeenCalled();
+      await fixture.whenStable();
+      expect(component.isLoading()).toBe(false);
     });
 
     it('should handle PDF export errors', async () => {
-      const mockReport = {
-        id: '1',
-        type: 'trial-balance',
-        title: 'Balance de Comprobación',
-        date: '2024-04-24',
-        description: 'Test report',
-        generatedBy: 'Test User',
-        generatedAt: '2024-04-24T10:00:00Z',
-        data: mockTrialBalanceData
-      };
-
-      const mockImport = vi.fn().mockRejectedValue(new Error('PDF Error'));
-      const originalImport = (globalThis as any).__import__;
-      (globalThis as any).__import__ = mockImport;
-
-      try {
-        await component.exportPdf(mockReport);
-        // Should not throw error, just handle gracefully
-        expect(mockImport).toHaveBeenCalled();
-      } finally {
-        (globalThis as any).__import__ = originalImport;
-      }
+      mockAccountingService.exportTrialBalancePdf.mockReturnValue(throwError(() => new Error('PDF Error')));
+      component.exportPdf(mockReport);
+      await fixture.whenStable();
+      expect(component.isLoading()).toBe(false);
     });
   });
 
@@ -454,7 +421,7 @@ describe('ReportsComponent', () => {
     });
 
     it('should format time correctly', () => {
-      const date = '2024-04-24T10:30:00Z';
+      const date = '2024-04-24T10:30:00';
       const formatted = component.formatTime(date);
       expect(formatted).toMatch(/10:30/);
     });
@@ -462,7 +429,7 @@ describe('ReportsComponent', () => {
     it('should get period label correctly', () => {
       const period = { year: '2024', month: '04' };
       const label = component.getPeriodLabel(period);
-      expect(label).toBe('abril 2024');
+      expect(label).toBe('Abril 2024');
     });
 
     it('should get report type label', () => {

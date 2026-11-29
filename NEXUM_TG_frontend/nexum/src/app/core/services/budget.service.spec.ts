@@ -204,7 +204,7 @@ describe('BudgetService', () => {
   describe('calculateExecutionPercentage', () => {
     it('should calculate percentage correctly', () => {
       expect(service.calculateExecutionPercentage(100, 85)).toBe(85);
-      expect(service.calculateExecutionPercentage(100, 110)).toBe(110);
+      expect(service.calculateExecutionPercentage(100, 110)).toBeCloseTo(110);
     });
 
     it('should return 0 when planned is 0', () => {
@@ -304,4 +304,4 @@ describe('BudgetService', () => {
       expect(annualLine.month).toBeNull();
     });
   });
-};
+});

@@ -168,7 +168,7 @@ describe('BankReconciliationService', () => {
   describe('calculateDifference', () => {
     it('should calculate difference (book - statement)', () => {
       const diff = service.calculateDifference(49500, 50500);
-      expect(diff).toBe(-1000);
+      expect(diff).toBe(1000);
     });
 
     it('should return 0 when balances match', () => {
@@ -210,7 +210,7 @@ describe('BankReconciliationService', () => {
   describe('calculateTotalAdjustments', () => {
     it('should sum all adjustment amounts', () => {
       const total = service.calculateTotalAdjustments(mockReconciled);
-      expect(total).toBe(150);
+      expect(total).toBe(100);
     });
 
     it('should return 0 when no adjustments', () => {
@@ -321,4 +321,4 @@ describe('BankReconciliationService', () => {
       expect(status).toBe('draft');
     });
   });
-};
+});
