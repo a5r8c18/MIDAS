@@ -77,8 +77,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run database migrations
-        run: pnpm migration:run
+      - name: Sync database schema
+        run: pnpm exec typeorm-ts-node-commonjs schema:sync -d src/data-source.ts
         env:
           DB_HOST: localhost
           DB_PORT: 5432
