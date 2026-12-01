@@ -79,6 +79,17 @@ export class ReceivablesComponent implements OnInit, OnDestroy {
     }),
   );
 
+  // AGREGAR:
+  /** Cuenta padre de la CxC: 135 para clientes, 334 para trabajadores. */
+  receivableParent = computed(() =>
+    this.thirdPartyType() === 'worker' ? '334' : '135',
+  );
+
+onThirdPartyTypeChange(type: 'customer' | 'worker'): void {
+    this.thirdPartyType.set(type);
+    this.receivableSubaccount.set('');
+  }
+
   filteredCounterpartAccounts(query: string): any[] {
     const q = (query || '').toLowerCase();
     const list = this.counterpartAccounts();
@@ -287,6 +298,23 @@ export class ReceivablesComponent implements OnInit, OnDestroy {
     this.isCustomerCreateOpen.set(true);
   }
 
+  annulReceivable(ar: any): void {
+    if (!confirm(`¿Anular la CxC ${ar.arNumber}? Se cancelará su comprobante contable y el movimiento bancario si existe.`)) return;
+    this.financeService.annulReceivable(ar.id).subscribe({
+      next: () => { this.showToast('Cuenta por cobrar anulada', 'success'); this.loadData(); },
+      error: (e) => this.showToast(e?.error?.message || 'Error al anular', 'error'),
+    });
+  }
+ 
+  restoreReceivableAnnulment(ar: any): void {
+    if (!confirm(`¿Deshacer la anulación de la CxC ${ar.arNumber}?`)) return;
+    this.financeService.restoreReceivableAnnulment(ar.id).subscribe({
+      next: () => { this.showToast('Anulación deshecha', 'success'); this.loadData(); },
+      error: (e) => this.showToast(e?.error?.message || 'Error al restaurar', 'error'),
+    });
+  }
+
+
   onCustomerCreated(c: any): void {
     this.customers.set([...this.customers(), c]);
     this.selectCustomer(c);
@@ -321,10 +349,11 @@ export class ReceivablesComponent implements OnInit, OnDestroy {
       return;
     }
     
-    // Validar subcuenta de la 135 si existe
+    // Validar subcuenta de la 135 cliente / 334 trabajador
+    const receivableParent = this.receivableParent();
     const receivableSub = this.receivableSubaccount();
-    if (this.counterpartSubOptions('135').length && !receivableSub) {
-      this.formError.set('Seleccione la subcuenta de la 135');
+    if (this.counterpartSubOptions(receivableParent).length && !receivableSub) {
+      this.formError.set(`Seleccione la subcuenta de la ${receivableParent}`);
       return;
     }
     
@@ -490,15 +519,22 @@ export class ReceivablesComponent implements OnInit, OnDestroy {
       pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
       partial: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400',
       paid: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
+      cancelled: 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
       overdue: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
     };
     return map[status] || 'bg-slate-100 text-slate-800';
   }
 
   getStatusLabel(status: string): string {
-    const map: Record<string, string> = { pending: 'Pendiente', partial: 'Parcial', paid: 'Cobrada', overdue: 'Vencida', written_off: 'Incobrable', disputed: 'Disputada' };
+    const map: Record<string, string> = { pending: 'Pendiente', partial: 'Parcial', paid: 'Cobrada', overdue: 'Vencida', written_off: 'Incobrable', disputed: 'Disputada', cancelled: 'Anulada' };
     return map[status] || status;
   }
+
+  /** CxC manual (con tipo de tercero) sin cobros aplicados: candidata a anular. */
+  canAnnul(ar: any): boolean {
+    return !!ar.thirdPartyType && Number(ar.paidAmount || 0) <= 0;
+  }
+
 
   formatCurrency(value: number | undefined): string {
     if (!value) return '$0.00';

@@ -36,7 +36,6 @@ export class PayablesComponent implements OnInit, OnDestroy {
   isLoading = signal(false);
   hasError = signal(false);
   toast = signal<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
-
   searchTerm = signal('');
   statusFilter = signal('');
   agingFilter = signal('');
@@ -67,6 +66,8 @@ export class PayablesComponent implements OnInit, OnDestroy {
   editPayable: any = {};
     // ── Toggle proveedor/trabajador ──
   thirdPartyType = signal<'supplier' | 'worker'>('supplier');
+  /** Cuenta por pagar: 405 para proveedores, 565 para trabajadores. */
+  payableParent = computed(() => (this.thirdPartyType() === 'worker' ? '565' : '405'));
   workers = signal<Employee[]>([]);
   workerQuery = '';
   workerDrop = signal(false);
@@ -243,10 +244,24 @@ export class PayablesComponent implements OnInit, OnDestroy {
       }));
   }
 
-    /** Cuenta por pagar (405) — se acredita al reconocer, se debita al pagar. */
+  /** CxP manual (con tipo de tercero) sin pagos aplicados: candidata a anular. */
+  canAnnul(ap: any): boolean {
+    return !!ap.thirdPartyType && Number(ap.paidAmount || 0) <= 0;
+  }
+
+
+    /** Al cambiar proveedor/trabajador se reinicia la cuenta por pagar y su subcuenta. */
+    onThirdPartyTypeChange(type: 'supplier' | 'worker'): void {
+    this.thirdPartyType.set(type);
+    this.counterpartAccountCode.set(this.payableParent());
+    this.counterpartSubaccount.set('');
+    const a = this.accountOptions().find(x => x.code === this.payableParent());
+    this.counterpartAccountQuery = a ? `${a.code} - ${a.name}` : this.payableParent();
+  }
+ 
   selectPayableAccount(code: string): void {
-    // Solo permitir cuenta 405
-    if (code !== '405') return;
+    // Solo permitir la cuenta por pagar del tipo de tercero (405/565)
+    if (code !== this.payableParent()) return;
     this.counterpartAccountCode.set(code);
     this.counterpartSubaccount.set('');
     const a = this.accountOptions().find(x => x.code === code);
@@ -405,6 +420,22 @@ export class PayablesComponent implements OnInit, OnDestroy {
     setTimeout(() => this.supplierDrop.set(false), 150);
   }
 
+    annulPayable(ap: any): void {
+    if (!confirm(`¿Anular la CxP ${ap.apNumber}? Se cancelará su comprobante contable y el movimiento bancario si existe.`)) return;
+    this.financeService.annulPayable(ap.id).subscribe({
+      next: () => { this.showToast('Cuenta por pagar anulada', 'success'); this.loadData(); },
+      error: (e) => this.showToast(e?.error?.message || 'Error al anular', 'error'),
+    });
+  }
+ 
+  restorePayableAnnulment(ap: any): void {
+    if (!confirm(`¿Deshacer la anulación de la CxP ${ap.apNumber}?`)) return;
+    this.financeService.restorePayableAnnulment(ap.id).subscribe({
+      next: () => { this.showToast('Anulación deshecha', 'success'); this.loadData(); },
+      error: (e) => this.showToast(e?.error?.message || 'Error al restaurar', 'error'),
+    });
+  }
+
   createSupplierInline(): void {
     this.supplierDrop.set(false);
     this.isSupplierCreateOpen.set(true);
@@ -432,14 +463,16 @@ export class PayablesComponent implements OnInit, OnDestroy {
     }
 
     // 1. Cuenta por pagar (405)
+    // 1. Cuenta por pagar (405 proveedor / 565 trabajador)
+    const payableParent = this.payableParent();
     const payableCode = this.counterpartAccountCode();
-    if (!payableCode || payableCode !== '405') {
-      this.formError.set('La cuenta por pagar debe ser 405');
+    if (!payableCode || payableCode !== payableParent) {
+      this.formError.set(`La cuenta por pagar debe ser ${payableParent}`);
       return;
     }
     const payableSub = this.counterpartSubaccount();
-    if (this.counterpartSubOptions(payableCode).length && !payableSub) {
-      this.formError.set(`Seleccione la subcuenta de la ${payableCode}`);
+    if (this.counterpartSubOptions(payableParent).length && !payableSub) {
+      this.formError.set(`Seleccione la subcuenta de la ${payableParent}`);
       return;
     }
 
@@ -592,13 +625,14 @@ export class PayablesComponent implements OnInit, OnDestroy {
       pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
       partial: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400',
       paid: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
+      cancelled: 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
       overdue: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
     };
     return map[status] || 'bg-slate-100 text-slate-800';
   }
 
   getStatusLabel(status: string): string {
-    const map: Record<string, string> = { pending: 'Pendiente', partial: 'Parcial', paid: 'Pagada', overdue: 'Vencida' };
+    const map: Record<string, string> = { pending: 'Pendiente', partial: 'Parcial', paid: 'Pagada', overdue: 'Vencida', cancelled: 'Anulada' };
     return map[status] || status;
   }
 

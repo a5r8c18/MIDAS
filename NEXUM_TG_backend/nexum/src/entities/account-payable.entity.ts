@@ -123,6 +123,10 @@ export class AccountPayable {
   @Column({ name: 'notes', type: 'text', nullable: true })
   notes: string | null;
 
+   /** Snapshot para deshacer la anulación de una CxP manual. */
+  @Column({ name: 'annulment_snapshot', type: 'jsonb', nullable: true })
+  annulmentSnapshot: any | null; 
+
   @Column({ name: 'company_id', type: 'integer' })
   companyId: number;
 

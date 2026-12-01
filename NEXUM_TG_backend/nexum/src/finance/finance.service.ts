@@ -214,6 +214,7 @@ const BANK_TX_SOURCE_MODULES = new Set<string>([
   'transfer',
   'reversal',
   'cash',
+  'finance',
 ]);
 
 /**
@@ -381,8 +382,9 @@ export class FinanceService {
     let counterpartSubaccount: string | null = null;
     let counterpartSubaccountName: string | null = null;
 
-    if (isManual) {
-      thirdPartyType = String(fields.thirdPartyType ?? '').trim() as ReceivableThirdPartyType;
+    // CAMBIAR A — solo si el campo viene (UI manual); si no, flujo de sistema:
+    if (isManual && String(fields.thirdPartyType ?? '').trim()) {
+      thirdPartyType = String(fields.thirdPartyType).trim() as ReceivableThirdPartyType;
       if (!RECEIVABLE_THIRD_PARTY_TYPES.includes(thirdPartyType)) {
         throw new BadRequestException(
           'Debe indicar si la CxC es de un cliente o de un trabajador',
@@ -441,7 +443,10 @@ export class FinanceService {
       const amount = Number(fields.originalAmount);
       const reference = fields.customerNit || fields.customerId || fields.customerName;
       
-      // Procesar subcuenta de la 135 si existe
+       // CxC manual: el padre de la cuenta por cobrar depende del tercero:
+      // cliente → 135 (CxC a corto plazo), trabajador → 334 (CxC diversas).
+      const receivableParent = thirdPartyType === 'worker' ? '334' : '135';
+
       let receivableSubaccountName: string | null = null;
       const receivableSubaccount = String(fields.receivableSubaccount ?? '').trim();
       if (receivableSubaccount) {
@@ -449,7 +454,7 @@ export class FinanceService {
           companyId, 
           code: receivableSubaccount 
         });
-        if (sub && sub.parentCode === '135') {
+        if (sub && sub.parentCode === receivableParent) {
           receivableSubaccountName = sub.name;
         }
       }
@@ -466,7 +471,7 @@ export class FinanceService {
           createdBy: fields.createdBy || 'Sistema',
           lines: [
             {
-              accountCode: '135',
+              accountCode: receivableParent,   // antes: '135'
               ...(receivableSubaccount ? { 
                 subaccountCode: receivableSubaccount, 
                 subaccountName: receivableSubaccountName 
@@ -488,6 +493,47 @@ export class FinanceService {
           ],
         },
       );
+
+        // Si la contrapartida está vinculada a una cuenta bancaria, registrar el
+      // egreso en sus operaciones (el haber de la CxC es salida de dinero).
+      const bankCandidates = [
+        counterpartSubaccount,
+        counterpartAccount,
+        counterpartSubaccount?.split('-')[0],
+      ].filter(Boolean) as string[];
+ 
+      const linkedBank = bankCandidates.length
+        ? await this.bankRepo
+            .createQueryBuilder('ba')
+            .where('ba.companyId = :companyId', { companyId })
+            .andWhere('ba.accountingAccount IN (:...bankCandidates)', { bankCandidates })
+            .getOne()
+        : null;
+ 
+      if (linkedBank) {
+        const txNumber = await this.sequenceService.nextFormatted(
+          companyId, 'bank-transaction', 'TXB',
+        );
+        const txRepo = this.dataSource.getRepository(BankTransaction);
+        await txRepo.save(
+          txRepo.create({
+            transactionNumber: txNumber,
+            transactionDate: new Date().toISOString().split('T')[0],
+            transactionType: 'debit',
+            amount,
+            currency: 'CUP',
+            exchangeRate: 1,
+            description: `CxC ${saved.arNumber} - ${fields.customerName}`,
+            referenceNumber: saved.arNumber,
+            counterpartyName: fields.customerName,
+            counterpartyAccount: counterpartSubaccount || counterpartAccount,
+            bankAccountId: linkedBank.id,
+            companyId,
+            sourceModule: 'finance',
+          }),
+        );
+        await this.applyBankBalanceDelta(companyId, linkedBank.id, -amount);
+      }
     }
 
     return saved;
@@ -495,6 +541,9 @@ export class FinanceService {
 
     async updateReceivable(companyId: number, id: string, data: any) {
     const ar = await this.findOneReceivable(companyId, id);
+    if (ar.status === 'cancelled') {
+      throw new BadRequestException(`La CxC ${ar.arNumber} está anulada`);
+    }
     const fields = pick(data, RECEIVABLE_FIELDS);
     const wasManual = !ar.invoiceId;
 
@@ -506,13 +555,15 @@ export class FinanceService {
         ) / 100;
     }
     const saved = await this.arRepo.save(ar);
+    
 
     // CxC manual: si cambió algo contable, regenerar el comprobante del
     // reconocimiento (los cobros siguen su propio asiento contra la 135).
     const accountingChanged =
       fields.originalAmount !== undefined ||
       fields.counterpartAccount !== undefined ||
-      fields.counterpartSubaccount !== undefined;
+      fields.counterpartSubaccount !== undefined ||
+      fields.receivableSubaccount !== undefined;
 
     if (wasManual && saved.counterpartAccount && accountingChanged) {
       const existing = await this.voucherService.findVouchersBySourceDocumentId(
@@ -529,6 +580,11 @@ export class FinanceService {
             companyId, code: saved.counterpartSubaccount,
           })
         : null;
+      const receivableSub = saved.receivableSubaccount
+        ? await this.dataSource.getRepository(Account).findOneBy({
+            companyId, code: saved.receivableSubaccount,
+          })
+        : null;
       const amount = Number(saved.originalAmount);
       await this.voucherService.createVoucherFromModule(
         companyId,
@@ -542,7 +598,13 @@ export class FinanceService {
           createdBy: 'Sistema',
           lines: [
             {
-              accountCode: '135',
+              accountCode: saved.thirdPartyType === 'worker' ? '334' : '135',
+              ...(saved.receivableSubaccount
+                ? {
+                    subaccountCode: saved.receivableSubaccount,
+                    subaccountName: receivableSub?.name || saved.receivableSubaccount,
+                  }
+                : {}),
               debit: amount,
               credit: 0,
               description: `Cuenta por cobrar ${saved.arNumber}`,
@@ -635,11 +697,21 @@ export class FinanceService {
     // Validar tipo de tercero para CxP manual
     const isManual = !payableData.purchaseId;
     let thirdPartyType: PayableThirdPartyType | undefined;
-    if (isManual) {
-      thirdPartyType = String(payableData.thirdPartyType ?? '').trim() as PayableThirdPartyType;
+    if (isManual && String(payableData.thirdPartyType ?? '').trim()) {
+      thirdPartyType = String(payableData.thirdPartyType).trim() as PayableThirdPartyType;
       if (!PAYABLE_THIRD_PARTY_TYPES.includes(thirdPartyType)) {
         throw new BadRequestException(
           'Debe indicar si la CxP es de un proveedor o de un trabajador',
+        );
+      }
+
+      const expectedParent = thirdPartyType === 'worker' ? '565' : '405';
+      const payableParentCode = String(payableData.accountCode ?? '').split('-')[0];
+      if (payableParentCode && payableParentCode !== expectedParent) {
+        throw new BadRequestException(
+          thirdPartyType === 'worker'
+            ? 'La cuenta por pagar del trabajador debe ser una subcuenta de la 565'
+            : 'La cuenta por pagar del proveedor debe ser una subcuenta de la 405',
         );
       }
     }
@@ -743,6 +815,42 @@ export class FinanceService {
         `Voucher de obligación generado para CxP ${saved.apNumber} ` +
           `(D: ${debitAccount} / C: ${payableData.accountCode})`,
       );
+      // Si la cuenta de contrapartida (débito) está vinculada a un banco,
+      // registrar el ingreso en sus operaciones.
+      const payableBank = await this.bankRepo
+        .createQueryBuilder('ba')
+        .where('ba.companyId = :companyId', { companyId })
+        .andWhere(
+          '(ba.accountingAccount = :code OR ba.accountingAccount LIKE :prefix)',
+          { code: debitAccount, prefix: `${debitAccount}-%` },
+        )
+        .getOne();
+ 
+      if (payableBank) {
+        const txNumber = await this.sequenceService.nextFormatted(
+          companyId, 'bank-transaction', 'TXB', { manager },
+        );
+        const txRepo = manager ? manager.getRepository(BankTransaction) : this.dataSource.getRepository(BankTransaction);
+        await txRepo.save(
+          txRepo.create({
+            transactionNumber: txNumber,
+            transactionDate: payableData.invoiceDate || new Date().toISOString().split('T')[0],
+            transactionType: 'credit',
+            amount,
+            currency: 'CUP',
+            exchangeRate: 1,
+            description: `CxP ${saved.apNumber} - ${payableData.supplierName}`,
+            referenceNumber: saved.apNumber,
+            counterpartyName: payableData.supplierName,
+            counterpartyAccount: debitAccount,
+            bankAccountId: payableBank.id,
+            companyId,
+            sourceModule: 'finance',
+          }),
+        );
+        await this.applyBankBalanceDelta(companyId, payableBank.id, amount, manager);
+      }
+
     }
     return saved;
   }
@@ -793,8 +901,195 @@ export class FinanceService {
     return { cancelled, blocked };
   }
 
+    // ══════════════════════════════════════════════════════════
+  // ── ANULACIÓN DE CxC / CxP MANUALES ──
+  // ══════════════════════════════════════════════════════════
+
+  /**
+   * Anula una CxC manual: cancela su comprobante de reconocimiento y el
+   * movimiento bancario automático si la contrapartida estaba vinculada a
+   * banco. Solo aplica a CxC sin factura y sin cobros aplicados.
+   */
+  async annulReceivable(companyId: number, id: string) {
+    return this.dataSource.transaction((manager) =>
+      this.annulReceivableInTx(companyId, id, manager),
+    );
+  }
+
+  private async annulReceivableInTx(
+    companyId: number,
+    id: string,
+    manager: EntityManager,
+  ) {
+    const arRepo = manager.getRepository(AccountReceivable);
+    const ar = await arRepo.findOneBy({ id, companyId });
+    if (!ar) throw new NotFoundException('Cuenta por cobrar no encontrada');
+     if (!ar.thirdPartyType && !ar.counterpartAccount) {
+      throw new BadRequestException(
+        'Solo se pueden anular las cuentas por cobrar creadas manualmente',
+      );
+    }
+    if (ar.status === 'cancelled') {
+      throw new BadRequestException(`La CxC ${ar.arNumber} ya está anulada`);
+    }
+    if (Number(ar.paidAmount) > 0.009) {
+      throw new BadRequestException(
+        `La CxC ${ar.arNumber} tiene cobros aplicados; anúlelos primero`,
+      );
+    }
+
+    const snapshot = {
+      prevStatus: ar.status,
+      prevBalanceAmount: Number(ar.balanceAmount),
+      vouchers: [] as { id: string; status: string }[],
+      bankTransactions: [] as string[],
+    };
+
+    snapshot.vouchers = await this.cancelFinanceVouchers(
+      companyId, `AR-${ar.id}`, manager, `CxC ${ar.arNumber}`,
+    );
+
+    // Movimiento bancario automático generado al reconocer la CxC
+    // (sourceModule 'finance', referenceNumber = número de la CxC).
+    const txRepo = manager.getRepository(BankTransaction);
+    const bankTxs = await txRepo.find({
+      where: { companyId, referenceNumber: ar.arNumber, sourceModule: 'finance' },
+    });
+    for (const btx of bankTxs) {
+      if (btx.operationStatus === 'cancelled') continue;
+      await this.cancelBankTransactionInTx(companyId, btx, manager);
+      snapshot.bankTransactions.push(btx.id);
+    }
+
+    ar.status = 'cancelled';
+    ar.balanceAmount = 0;
+    ar.annulmentSnapshot = snapshot;
+    await arRepo.save(ar);
+    return { cancelled: true };
+  }
+
+  /** Deshace la anulación de una CxC: restaura vouchers y movimiento bancario. */
+  async restoreReceivableAnnulment(companyId: number, id: string) {
+    return this.dataSource.transaction(async (manager) => {
+      const arRepo = manager.getRepository(AccountReceivable);
+      const ar = await arRepo.findOneBy({ id, companyId });
+      if (!ar) throw new NotFoundException('Cuenta por cobrar no encontrada');
+      if (ar.status !== 'cancelled' || !ar.annulmentSnapshot) {
+        throw new BadRequestException(
+          `Solo se puede deshacer la anulación de una CxC anulada desde Finanzas (${ar.arNumber})`,
+        );
+      }
+      const snap = ar.annulmentSnapshot;
+      const txRepo = manager.getRepository(BankTransaction);
+      for (const txId of snap.bankTransactions || []) {
+        const btx = await txRepo.findOneBy({ id: txId, companyId });
+        if (btx && btx.operationStatus === 'cancelled') {
+          await this.restoreBankTransactionInTx(companyId, btx, manager);
+        }
+      }
+      for (const v of snap.vouchers || []) {
+        await this.voucherService.updateVoucherStatus(companyId, v.id, v.status, manager);
+      }
+      ar.status = snap.prevStatus || 'pending';
+      ar.balanceAmount =
+        snap.prevBalanceAmount ?? Number(ar.originalAmount) - Number(ar.paidAmount);
+      ar.annulmentSnapshot = null;
+      await arRepo.save(ar);
+      return { restored: true };
+    });
+  }
+
+    async annulPayable(companyId: number, id: string) {
+    return this.dataSource.transaction((manager) =>
+      this.annulPayableInTx(companyId, id, manager),
+    );
+  }
+
+  private async annulPayableInTx(
+    companyId: number,
+    id: string,
+    manager: EntityManager,
+  ) {
+    const apRepo = manager.getRepository(AccountPayable);
+    const ap = await apRepo.findOneBy({ id, companyId });
+    if (!ap) throw new NotFoundException('Cuenta por pagar no encontrada');
+    if (!ap.thirdPartyType) {
+      throw new BadRequestException(
+        'Solo se pueden anular las cuentas por pagar creadas manualmente',
+      );
+    }
+    if (ap.status === 'cancelled') {
+      throw new BadRequestException(`La CxP ${ap.apNumber} ya está anulada`);
+    }
+    if (Number(ap.paidAmount) > 0.009) {
+      throw new BadRequestException(
+        `La CxP ${ap.apNumber} tiene pagos aplicados; anúlelos primero`,
+      );
+    }
+
+    const snapshot = {
+      prevStatus: ap.status,
+      prevBalanceAmount: Number(ap.balanceAmount),
+      vouchers: [] as { id: string; status: string }[],
+      bankTransactions: [] as string[],
+    };
+
+    snapshot.vouchers = await this.cancelFinanceVouchers(
+      companyId, `AP-${ap.id}`, manager, `CxP ${ap.apNumber}`,
+    );
+
+    const txRepo = manager.getRepository(BankTransaction);
+    const bankTxs = await txRepo.find({
+      where: { companyId, referenceNumber: ap.apNumber, sourceModule: 'finance' },
+    });
+    for (const btx of bankTxs) {
+      if (btx.operationStatus === 'cancelled') continue;
+      await this.cancelBankTransactionInTx(companyId, btx, manager);
+      snapshot.bankTransactions.push(btx.id);
+    }
+
+    ap.status = 'cancelled';
+    ap.balanceAmount = 0;
+    ap.annulmentSnapshot = snapshot;
+    await apRepo.save(ap);
+    return { cancelled: true };
+  }
+
+  async restorePayableAnnulment(companyId: number, id: string) {
+    return this.dataSource.transaction(async (manager) => {
+      const apRepo = manager.getRepository(AccountPayable);
+      const ap = await apRepo.findOneBy({ id, companyId });
+      if (!ap) throw new NotFoundException('Cuenta por pagar no encontrada');
+      if (ap.status !== 'cancelled' || !ap.annulmentSnapshot) {
+        throw new BadRequestException(
+          `Solo se puede deshacer la anulación de una CxP anulada desde Finanzas (${ap.apNumber})`,
+        );
+      }
+      const snap = ap.annulmentSnapshot;
+      const txRepo = manager.getRepository(BankTransaction);
+      for (const txId of snap.bankTransactions || []) {
+        const btx = await txRepo.findOneBy({ id: txId, companyId });
+        if (btx && btx.operationStatus === 'cancelled') {
+          await this.restoreBankTransactionInTx(companyId, btx, manager);
+        }
+      }
+      for (const v of snap.vouchers || []) {
+        await this.voucherService.updateVoucherStatus(companyId, v.id, v.status, manager);
+      }
+      ap.status = snap.prevStatus || 'pending';
+      ap.balanceAmount =
+        snap.prevBalanceAmount ?? Number(ap.originalAmount) - Number(ap.paidAmount);
+      ap.annulmentSnapshot = null;
+      await apRepo.save(ap);
+      return { restored: true };
+    });
+  }
+
   async updatePayable(companyId: number, id: string, data: any) {
     const ap = await this.findOnePayable(companyId, id);
+    if (ap.status === 'cancelled') {
+      throw new BadRequestException(`La CxP ${ap.apNumber} está anulada`);
+    }
     const fields = pick(data, PAYABLE_UPDATE_FIELDS);
     Object.assign(ap, fields);
     if (fields.originalAmount !== undefined) {
@@ -1589,6 +1884,18 @@ export class FinanceService {
     await arRepo.save(ar);
 
     await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
+    
+    // CxC de trabajador: la liquidación debe acreditar la 334 con su
+    // subcuenta, igual que el comprobante de reconocimiento.
+    let receivableSubaccountName: string | undefined;
+    if (ar.receivableSubaccount) {
+      const sub = await manager.getRepository(Account).findOneBy({
+        companyId,
+        code: ar.receivableSubaccount,
+      });
+      receivableSubaccountName = sub?.name;
+    }
+
 
     try {
       await this.createPaymentVoucher(
@@ -1604,6 +1911,17 @@ export class FinanceService {
           performedBy: 'Sistema',
         },
         manager,
+        ar.thirdPartyType === 'worker' || ar.receivableSubaccount
+          ? {
+              ...(ar.thirdPartyType === 'worker' ? { counterpartAccount: '334' } : {}),
+              ...(ar.receivableSubaccount
+                ? {
+                    counterpartSubaccount: ar.receivableSubaccount,
+                    counterpartSubaccountName: receivableSubaccountName,
+                  }
+                : {}),
+            }
+          : undefined,
       );
     } catch (error) {
       this.logger.error(
@@ -2430,7 +2748,7 @@ export class FinanceService {
    * Ajusta el monto del `Payment` existente (misma CxP) cuando el usuario solo
    * cambió el importe del comprobante, sin tocar la obligación vinculada.
    */
-  private async updateLinkedPayablePaymentAmount(
+   private async updateLinkedPayablePaymentAmount(
     companyId: number,
     payment: Payment,
     tx: BankTransaction,
@@ -2622,6 +2940,7 @@ export class FinanceService {
       transfer: 'una transferencia entre cuentas (es el espejo)',
       reversal: 'un reverso de comprobante',
       cash: 'un depósito desde Caja',
+      finance: 'una cuenta por cobrar/pagar manual',
     };
     throw new BadRequestException(
       `Este comprobante fue generado por ${origins[source] ?? `el módulo "${source}"`} ` +
@@ -3966,6 +4285,8 @@ export class FinanceService {
 
     let counterpartAccount: string | undefined;
     let counterpartReference: string | undefined;
+    let receivableSubaccount: string | undefined;
+    let receivableSubaccountName: string | undefined;
 
     const result = await this.dataSource.transaction(async (manager) => {
     const arRepo = manager.getRepository(AccountReceivable);
@@ -3992,6 +4313,18 @@ export class FinanceService {
         );
       }
       counterpartReference = ar.customerNit || ar.customerId || ar.customerName;
+      // CxC de trabajador: la liquidación acredita la 334 con su subcuenta,
+      // no la 135 (simetría con el comprobante de reconocimiento).
+      if (ar.thirdPartyType === 'worker') {
+        counterpartAccount = '334';
+        receivableSubaccount = ar.receivableSubaccount || undefined;
+        if (receivableSubaccount) {
+          const sub = await manager.getRepository(Account).findOneBy({
+            companyId, code: receivableSubaccount,
+          });
+          receivableSubaccountName = sub?.name;
+        }
+      }
     }
 
     if (data.accountPayableId) {
@@ -4066,7 +4399,12 @@ export class FinanceService {
       saved,
       { ...data, counterpartAccount, counterpartReference },
       manager,
-      voucherExtras,
+      {
+        ...voucherExtras,
+        ...(receivableSubaccount
+          ? { counterpartSubaccount: receivableSubaccount, counterpartSubaccountName: receivableSubaccountName }
+          : {}),
+      },
     );
 
     if (data.paymentMethod === 'bank_transfer' || data.paymentMethod === 'check' ||

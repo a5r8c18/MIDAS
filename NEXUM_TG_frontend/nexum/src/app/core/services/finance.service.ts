@@ -70,6 +70,22 @@ export class FinanceService {
     return this.http.put(`${this.apiUrl}/finance/payables/${id}`, data);
   }
 
+    annulReceivable(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/receivables/${id}/annul`, {});
+  }
+
+  restoreReceivableAnnulment(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/receivables/${id}/restore-annulment`, {});
+  }
+
+  annulPayable(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/payables/${id}/annul`, {});
+  }
+
+  restorePayableAnnulment(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/payables/${id}/restore-annulment`, {});
+  }
+
   // ── Bancos ──
   getBanks(filters?: any): Observable<any> {
     let params = new HttpParams();

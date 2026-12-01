@@ -79,7 +79,7 @@ export class AccountReceivable {
   agingCategory: 'current' | '1-30' | '31-60' | '61-90' | '91-120' | 'over-120';
 
   @Column({ name: 'status', type: 'varchar', length: 20, default: 'pending' })
-  status: 'pending' | 'partial' | 'paid' | 'overdue' | 'written_off' | 'disputed';
+   status: 'pending' | 'partial' | 'paid' | 'overdue' | 'written_off' | 'disputed' | 'cancelled';
 
   @Column({ name: 'priority', type: 'varchar', length: 20, default: 'normal' })
   priority: 'low' | 'normal' | 'high' | 'urgent';
@@ -110,6 +110,10 @@ export class AccountReceivable {
 
   @Column({ name: 'written_off_reason', type: 'text', nullable: true })
   writtenOffReason: string | null;
+
+  /** Snapshot para deshacer la anulación de una CxC manual. */
+  @Column({ name: 'annulment_snapshot', type: 'jsonb', nullable: true })
+  annulmentSnapshot: any | null;
 
   @Column({ name: 'company_id', type: 'integer' })
   companyId: number;

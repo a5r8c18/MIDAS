@@ -17,7 +17,8 @@ export type BankTransactionSourceModule =
   | 'fixed-assets'
   | 'transfer'
   | 'reversal'
-  | 'cash';
+  | 'cash'
+  | 'finance';
 
 @Entity('bank_transactions')
 export class BankTransaction {

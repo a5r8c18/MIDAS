@@ -70,6 +70,15 @@ export class FinanceController {
   updateReceivable(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
     return this.financeService.updateReceivable(getCompanyId(req), id, body);
   }
+  @Post('receivables/:id/annul')
+  annulReceivable(@Req() req: Request, @Param('id') id: string) {
+    return this.financeService.annulReceivable(getCompanyId(req), id);
+  }
+ 
+  @Post('receivables/:id/restore-annulment')
+  restoreReceivableAnnulment(@Req() req: Request, @Param('id') id: string) {
+    return this.financeService.restoreReceivableAnnulment(getCompanyId(req), id);
+  }
 
   // ── Cuentas por Pagar ──
   @Get('payables')
@@ -99,6 +108,15 @@ export class FinanceController {
   @Put('payables/:id')
   updatePayable(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
     return this.financeService.updatePayable(getCompanyId(req), id, body);
+  }
+  @Post('payables/:id/annul')
+  annulPayable(@Req() req: Request, @Param('id') id: string) {
+    return this.financeService.annulPayable(getCompanyId(req), id);
+  }
+ 
+  @Post('payables/:id/restore-annulment')
+  restorePayableAnnulment(@Req() req: Request, @Param('id') id: string) {
+    return this.financeService.restorePayableAnnulment(getCompanyId(req), id);
   }
 
   // ── Cuentas Bancarias ──

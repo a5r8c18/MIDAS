@@ -175,7 +175,7 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   get isReceivableSettlement(): boolean {
-    return this.isIncome && this.form.counterpartConceptCode === '20';
+    return this.isIncome && ['20', '46'].includes(this.form.counterpartConceptCode);
   }
 
   get isAdvanceCollection(): boolean {
@@ -580,7 +580,7 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   get isPayableSettlement(): boolean {
-    return !this.isIncome && this.form.counterpartConceptCode === '21';
+    return !this.isIncome && ['21', '47'].includes(this.form.counterpartConceptCode);
   }
 
   payables = signal<any[]>([]);
@@ -1200,10 +1200,10 @@ export class BankTransactionsComponent implements OnInit {
     this.payablesModalOpen.set(false);
     this.isModalOpen.set(true);
 
-    if (this.isIncome && tx.counterpartConceptCode === '20') {
+     if (this.isIncome && ['20', '46'].includes(tx.counterpartConceptCode)) {
       this.loadReceivablesForEdit(tx);
     }
-    if (!this.isIncome && tx.counterpartConceptCode === '21') {
+    if (!this.isIncome && ['21', '47'].includes(tx.counterpartConceptCode)) {
       this.loadPayablesForEdit(tx);
     }
   }
@@ -1443,14 +1443,8 @@ export class BankTransactionsComponent implements OnInit {
         basePayload.feeAmount = null;
       }
 
-      const wasReceivable = editing?.counterpartConceptCode === '20';
-      const isReceivableNow = this.isReceivableSettlement;
-      if (wasReceivable || isReceivableNow) {
-        basePayload.accountReceivableId = isReceivableNow
-          ? this.selectedReceivableId() || null
-          : null;
-      }
-      const wasPayable = editing?.counterpartConceptCode === '21';
+      const wasReceivable = ['20', '46'].includes(editing?.counterpartConceptCode ?? '');
+      const wasPayable = ['21', '47'].includes(editing?.counterpartConceptCode ?? '');
       const isPayableNow = this.isPayableSettlement;
       if (wasPayable || isPayableNow) {
         basePayload.accountPayableId = isPayableNow
