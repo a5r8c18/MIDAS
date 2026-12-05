@@ -152,7 +152,7 @@ export class CashMovementsComponent implements OnInit {
     if (this.thirdPartyType === kind) return;
     this.thirdPartyType = kind;
     this.form.counterpartyName = '';
-    this.selectedObligationId = '';
+    this.selectedObligationIds.set([]);
     this.obligations.set([]);
   }
 
@@ -312,10 +312,17 @@ export class CashMovementsComponent implements OnInit {
 
   obligations = signal<any[]>([]);
   loadingObligations = signal(false);
-  selectedObligationId = '';
+    selectedObligationIds = signal<string[]>([]);
 
-  get selectedObligation(): any | null {
-    return this.obligations().find((o) => o.id === this.selectedObligationId) || null;
+  get selectedObligations(): any[] {
+    const ids = this.selectedObligationIds();
+    return this.obligations().filter((o) => ids.includes(o.id));
+  }
+
+  get selectedObligationsBalance(): number {
+    return Math.round(
+      this.selectedObligations.reduce((s, o) => s + Number(o.balanceAmount || 0), 0) * 100,
+    ) / 100;
   }
 
   obligationNumber(o: any): string {
@@ -331,7 +338,7 @@ export class CashMovementsComponent implements OnInit {
    * El backend busca por coincidencia parcial; aquí se dejan solo las del tercero exacto.
    */
   loadObligations(): void {
-    this.selectedObligationId = '';
+    this.selectedObligationIds.set([]);
     this.obligations.set([]);
     this.loadingObligations.set(false);
     const name = this.form.counterpartyName?.trim();
@@ -363,9 +370,9 @@ export class CashMovementsComponent implements OnInit {
     });
   }
 
-  onObligationChange(): void {
-    const o = this.selectedObligation;
-    if (o) this.form.amount = Number(o.balanceAmount);
+    onObligationChange(): void {
+    const total = this.selectedObligationsBalance;
+    if (total > 0) this.form.amount = total;
   }
 
   // ── Modal de obligaciones (como Banco) ──
@@ -386,14 +393,26 @@ export class CashMovementsComponent implements OnInit {
     this.obligationsModalOpen.set(false);
   }
 
-  selectObligation(o: any): void {
-    this.selectedObligationId = o.id;
-    if (!this.form.amount || Number(this.form.amount) <= 0) this.form.amount = Number(o.balanceAmount);
+    selectObligation(o: any): void {
+    const ids = this.selectedObligationIds();
+    this.selectedObligationIds.set(
+      ids.includes(o.id) ? ids.filter((x) => x !== o.id) : [...ids, o.id],
+    );
+  }
+
+  confirmObligationsSelection(): void {
+    if (!this.selectedObligationIds().length) {
+      this.showToast('Seleccione al menos una obligación', 'error');
+      return;
+    }
     this.obligationsModalOpen.set(false);
+    if (!this.form.amount || Number(this.form.amount) <= 0) {
+      this.form.amount = this.selectedObligationsBalance;
+    }
   }
 
   clearSelectedObligation(): void {
-    this.selectedObligationId = '';
+    this.selectedObligationIds.set([]);
   }
 
   filteredObligations(): any[] {
@@ -407,9 +426,9 @@ export class CashMovementsComponent implements OnInit {
 
   /** Saldo que quedará en la obligación tras este cobro/pago. */
   remainingAfterSettlement(): number {
-    const o = this.selectedObligation;
-    if (!o) return 0;
-    return Math.round((Number(o.balanceAmount) - Number(this.form.amount || 0)) * 100) / 100;
+    return Math.round(
+      (this.selectedObligationsBalance - Number(this.form.amount || 0)) * 100,
+    ) / 100;
   }
 
   isObligationOverdue(o: any): boolean {
@@ -573,10 +592,7 @@ export class CashMovementsComponent implements OnInit {
     this.form.counterpartyName = value;
     this.partyDrop.set(true);
     // Al cambiar el tercero, la obligación elegida deja de corresponder.
-    if (this.selectedObligationId || this.obligations().length) {
-      this.selectedObligationId = '';
-      this.obligations.set([]);
-    }
+    if (this.selectedObligationIds().length || this.obligations().length) { this.selectedObligationIds.set([]); this.obligations.set([]); }
     // Nombre escrito completo de un tercero existente: se cargan sus obligaciones.
     if (this.isSettlement && this.partyExists(value)) this.loadObligations();
   }
@@ -712,14 +728,20 @@ export class CashMovementsComponent implements OnInit {
       this.showToast('Monto y descripción son obligatorios', 'error');
       return;
     }
-    if (this.isSettlement) {
-      const o = this.selectedObligation;
-      if (!o) {
-        this.showToast(this.isIncome ? 'Seleccione la cuenta por cobrar a liquidar' : 'Seleccione la cuenta por pagar a liquidar', 'error');
+        if (this.isSettlement) {
+      if (!this.selectedObligationIds().length) {
+        this.showToast(
+          this.isIncome ? 'Seleccione la(s) cuenta(s) por cobrar a liquidar' : 'Seleccione la(s) cuenta(s) por pagar a liquidar',
+          'error',
+        );
         return;
       }
-      if (Number(this.form.amount) - Number(o.balanceAmount) > 0.009) {
-        this.showToast(`El monto excede el saldo pendiente de ${this.obligationNumber(o)} (${this.formatCurrency(o.balanceAmount)})`, 'error');
+      const totalBalance = this.selectedObligationsBalance;
+      if (Number(this.form.amount) - totalBalance > 0.009) {
+        this.showToast(
+          `El monto excede el saldo pendiente de las obligaciones seleccionadas (${this.formatCurrency(totalBalance)})`,
+          'error',
+        );
         return;
       }
     }
@@ -765,8 +787,8 @@ export class CashMovementsComponent implements OnInit {
       concept: this.form.concept || undefined,
       ...(this.isSettlement
         ? this.isIncome
-          ? { accountReceivableId: this.selectedObligationId }
-          : { accountPayableId: this.selectedObligationId }
+          ? { accountReceivableIds: this.selectedObligationIds() }
+          : { accountPayableIds: this.selectedObligationIds() }
         : {}),
       ...(this.isDeposit ? { bankAccountId: this.depositBankAccountId } : {}),
       // El fondo elegido siempre es el origen (el que tiene el efectivo), en ingreso y en egreso.
@@ -791,7 +813,7 @@ export class CashMovementsComponent implements OnInit {
   }
 
   resetForm(): void {
-    this.selectedObligationId = '';
+    this.selectedObligationIds.set([]);
     this.obligations.set([]);
     this.obligationsModalOpen.set(false);
     this.depositBankAccountId = '';

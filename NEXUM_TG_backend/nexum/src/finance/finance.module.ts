@@ -15,6 +15,7 @@ import { Invoice } from '../entities/invoice.entity';
 import { Customer } from '../entities/customer.entity';
 import { AccountingModule } from '../accounting/accounting.module';
 import { CounterpartConcept } from '../entities/counterpart-concept.entity';
+import { PaymentAllocation } from '../entities/payment-allocation.entity';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { CounterpartConcept } from '../entities/counterpart-concept.entity';
       BankAccount,
       BankTransaction,
       Payment,
+      PaymentAllocation,
       CashRegister,
       CashMovement,
       BankReconciliation,

@@ -291,23 +291,33 @@
             Obligación de {{ isIncome ? 'cobro' : 'pago' }} a liquidar *
           </label>
           <div class="flex items-stretch gap-2">
-            <div class="flex-1 min-w-0 flex items-center gap-2 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/40 text-sm">
-              @if (selectedObligation; as o) {
-                <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ obligationNumber(o) }}</span>
-                @if (o.invoiceNumber || o.purchaseNumber) {
-                  <span class="text-slate-500 dark:text-slate-400 truncate">· Fact. {{ o.invoiceNumber || o.purchaseNumber }}</span>
-                }
-                <span class="ml-auto font-semibold whitespace-nowrap" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(o.balanceAmount) }}</span>
-                <button type="button" (click)="clearSelectedObligation()" title="Quitar obligación"
-                        class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
+                                     <div class="flex-1 min-w-0 border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900/40 text-sm overflow-hidden">
+              @if (selectedObligations.length) {
+                <div class="px-3 py-2 space-y-1.5 max-h-36 overflow-y-auto">
+                  @for (o of selectedObligations; track o.id) {
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ obligationNumber(o) }}</span>
+                      @if (o.invoiceNumber || o.purchaseNumber) {
+                        <span class="text-xs text-slate-500 dark:text-slate-400 truncate">{{ o.invoiceNumber || o.purchaseNumber }}</span>
+                      }
+                      <span class="ml-auto font-semibold whitespace-nowrap" [class]="isIncome ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">{{ formatCurrency(o.balanceAmount) }}</span>
+                      <button type="button" (click)="selectObligation(o)" title="Quitar esta obligación"
+                              class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                      </button>
+                    </div>
+                  }
+                </div>
+                <div class="flex items-center justify-between px-3 py-1.5 bg-slate-100 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 text-xs">
+                  <span class="text-slate-500 dark:text-slate-400">{{ selectedObligations.length }} obligación(es) seleccionada(s)</span>
+                  <span class="font-semibold text-slate-700 dark:text-slate-300">Total: {{ formatCurrency(selectedObligationsBalance) }}</span>
+                </div>
               } @else {
-                <span class="text-slate-400 dark:text-slate-500 truncate">
+                <div class="px-3 py-2 text-slate-400 dark:text-slate-500 truncate">
                   {{ loadingObligations() ? 'Cargando obligaciones...' : 'Ninguna obligación seleccionada' }}
-                </span>
+                </div>
               }
-            </div>
+            </div>          
             <button type="button" (click)="openObligationsModal()" [title]="'Buscar obligaciones de ' + (isIncome ? 'cobro' : 'pago') + ' del ' + partyLabel().toLowerCase()"
                     class="shrink-0 inline-flex items-center justify-center w-10 rounded-lg border border-blue-600 bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-sm">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -315,13 +325,13 @@
               </svg>
             </button>
           </div>
-          @if (selectedObligation && remainingAfterSettlement() > 0.009) {
+          @if (selectedObligationIds().length && remainingAfterSettlement() > 0.009) {
             <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
-              {{ isIncome ? 'Cobro' : 'Pago' }} parcial: tras este {{ isIncome ? 'cobro' : 'pago' }} la obligación quedará con un saldo pendiente de
+              {{ isIncome ? 'Cobro' : 'Pago' }} parcial: tras este {{ isIncome ? 'cobro' : 'pago' }} las obligaciones seleccionadas quedará con un saldo pendiente de
               <span class="font-semibold">{{ formatCurrency(remainingAfterSettlement()) }}</span>.
             </p>
           }
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">La obligación seleccionada se liquidará automáticamente al guardar el comprobante.</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Las obligaciones seleccionadas se liquidarán automáticamente al guardar el comprobante.</p>
         </div>
       }
       @if (hasDocumentFields) {
@@ -494,7 +504,7 @@
               <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
                 @for (o of filteredObligations(); track o.id) {
                   <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
-                      [class.bg-blue-50]="o.id === selectedObligationId"
+                      [class.bg-blue-50]="selectedObligationIds().includes(o.id)"
                       (click)="selectObligation(o)">
                     <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ obligationNumber(o) }}</td>
                     <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ o.invoiceNumber || o.purchaseNumber || '—' }}</td>
@@ -506,7 +516,7 @@
                       <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium" [class]="obligationStatus(o).css">{{ obligationStatus(o).label }}</span>
                     </td>
                     <td class="px-3 py-2 text-right">
-                      @if (o.id === selectedObligationId) {
+                      @if (selectedObligationIds().includes(o.id)) {
                         <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                       } @else {
                         <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
@@ -524,6 +534,21 @@
             </table>
           </div>
         }
+                <div class="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700">
+          <span class="text-sm text-slate-600 dark:text-slate-300">
+            {{ selectedObligationIds().length }} obligación(es) seleccionada(s)
+          </span>
+          <div class="flex gap-2">
+            <button type="button" (click)="closeObligationsModal()"
+                    class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+              Cancelar
+            </button>
+            <button type="button" (click)="confirmObligationsSelection()"
+                    class="px-4 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors font-medium">
+              Aceptar
+            </button>
+          </div>
+        </div>
       </div>
     </app-modal>
   }

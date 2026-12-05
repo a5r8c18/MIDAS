@@ -3,6 +3,7 @@ import {
   PrimaryGeneratedColumn,
   Column,
   ManyToOne,
+  OneToMany,
   CreateDateColumn,
   UpdateDateColumn,
   JoinColumn,
@@ -11,6 +12,7 @@ import { Company } from './company.entity';
 import { AccountReceivable } from './account-receivable.entity';
 import { AccountPayable } from './account-payable.entity';
 import { BankAccount } from './bank-account.entity';
+import { PaymentAllocation } from './payment-allocation.entity';
 
 @Entity('payments')
 export class Payment {
@@ -112,6 +114,9 @@ export class Payment {
   @ManyToOne(() => AccountPayable, { nullable: true })
   @JoinColumn({ name: 'account_payable_id' })
   accountPayable: AccountPayable | null;
+
+  @OneToMany(() => PaymentAllocation, (pa) => pa.payment)
+  allocations: PaymentAllocation[];
 
   @ManyToOne(() => BankAccount, { nullable: true })
   @JoinColumn({ name: 'bank_account_id' })

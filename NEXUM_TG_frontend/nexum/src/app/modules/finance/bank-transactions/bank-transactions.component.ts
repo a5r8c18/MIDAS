@@ -79,8 +79,9 @@ export class BankTransactionsComponent implements OnInit {
   receivables = signal<any[]>([]);
   loadingReceivables = signal(false);
   receivablesModalOpen = signal(false);
-  selectedReceivableId = signal<string>('');
-  originalReceivableId = '';
+  selectedReceivableIds = signal<string[]>([]);
+  /** Porción que cada obligación tenía en el pago original (para edición). */
+  originalReceivableAmounts: Record<string, number> = {};
 
     form = {
     voucherType: '',
@@ -191,9 +192,19 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   get selectedReceivable(): any | null {
-    return (
-      this.receivables().find((r) => r.id === this.selectedReceivableId()) || null
-    );
+    const first = this.selectedReceivableIds()[0];
+    return this.receivables().find((r) => r.id === first) || null;
+  }
+
+  get selectedReceivablesList(): any[] {
+    const ids = this.selectedReceivableIds();
+    return this.receivables().filter((r) => ids.includes(r.id));
+  }
+
+  get selectedReceivablesBalance(): number {
+    return Math.round(
+      this.selectedReceivablesList.reduce((s, r) => s + Number(r.balanceAmount || 0), 0) * 100,
+    ) / 100;
   }
 
   thirdPartyType: 'customer' | 'employee' = 'customer';
@@ -244,10 +255,10 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   onVoucherTypeChange(): void {
-    this.selectedReceivableId.set('');
+    this.selectedReceivableIds.set([]);
     this.receivables.set([]);
     this.receivablesModalOpen.set(false);
-    this.selectedPayableId.set('');
+    this.selectedPayableIds.set([]);
     this.payables.set([]);
     this.payablesModalOpen.set(false);
     if (this.isOpeningEntry) {
@@ -262,10 +273,10 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   onConceptChange(): void {
-    this.selectedReceivableId.set('');
+    this.selectedReceivableIds.set([]);
     this.receivables.set([]);
     this.receivablesModalOpen.set(false);
-    this.selectedPayableId.set('');
+    this.selectedPayableIds.set([]);
     this.payables.set([]);
     this.payablesModalOpen.set(false);
     this.form.incomeAccount = this.defaultIncomeAccount;
@@ -380,10 +391,10 @@ export class BankTransactionsComponent implements OnInit {
     this.form.counterpartyName = customer.name;
     this.customerQuery = customer.name;
     this.customerDrop.set(false);
-    this.selectedReceivableId.set('');
+    this.selectedReceivableIds.set([]);
     this.receivables.set([]);
     this.receivablesModalOpen.set(false);
-    this.selectedPayableId.set('');
+    this.selectedPayableIds.set([]);
     this.payables.set([]);
     this.payablesModalOpen.set(false);
   }
@@ -434,7 +445,7 @@ export class BankTransactionsComponent implements OnInit {
     this.form.counterpartyName = name;
     this.supplierQuery = name;
     this.supplierDrop.set(false);
-    this.selectedPayableId.set('');
+    this.selectedPayableIds.set([]);
     this.payables.set([]);
     this.payablesModalOpen.set(false);
   }
@@ -505,6 +516,7 @@ export class BankTransactionsComponent implements OnInit {
       return;
     }
     this.receivableFilter = '';
+    this.selectedReceivableIds.set([]);
     this.loadingReceivables.set(true);
     this.receivablesModalOpen.set(true);
     this.financeService.getReceivables({ customerName }).subscribe({
@@ -513,10 +525,6 @@ export class BankTransactionsComponent implements OnInit {
         const filtered = all.filter(
           (r) => !['paid', 'written_off', 'cancelled'].includes(r.status),
         );
-        if (this.originalReceivableId && !filtered.some((r) => r.id === this.originalReceivableId)) {
-          const current = this.receivables().find((r) => r.id === this.originalReceivableId);
-          if (current) filtered.unshift(current);
-        }
         this.receivables.set(filtered);
         this.loadingReceivables.set(false);
       },
@@ -527,24 +535,37 @@ export class BankTransactionsComponent implements OnInit {
     });
   }
 
-  selectReceivable(rec: any): void {
-    this.selectedReceivableId.set(rec.id);
-    if (!this.form.amount || Number(this.form.amount) <= 0) {
-      this.form.amount = Number(rec.balanceAmount);
+    selectReceivable(rec: any): void {
+    const ids = this.selectedReceivableIds();
+    this.selectedReceivableIds.set(
+      ids.includes(rec.id) ? ids.filter((x) => x !== rec.id) : [...ids, rec.id],
+    );
+  }
+
+  confirmReceivablesSelection(): void {
+    if (!this.selectedReceivableIds().length) {
+      this.showToast('Seleccione al menos una obligación', 'error');
+      return;
     }
     this.receivablesModalOpen.set(false);
+    if (!this.form.amount || Number(this.form.amount) <= 0) {
+      this.form.amount = this.receivableAvailable();
+    }
   }
 
   clearSelectedReceivable(): void {
-    this.selectedReceivableId.set('');
+    this.selectedReceivableIds.set([]);
   }
 
-  receivableAvailable(): number {
-    const rec = this.selectedReceivable;
-    if (!rec) return 0;
+    receivableAvailable(): number {
     const editing = this.editingTx();
-    const ownPayment = editing && rec.id === this.originalReceivableId ? Number(editing.amount || 0) : 0;
-    return Math.round((Number(rec.balanceAmount) + ownPayment) * 100) / 100;
+    const total = this.selectedReceivableIds().reduce((sum, id) => {
+      const rec = this.receivables().find((r) => r.id === id);
+      if (!rec) return sum;
+      const own = editing ? (this.originalReceivableAmounts[id] ?? 0) : 0;
+      return sum + Number(rec.balanceAmount) + own;
+    }, 0);
+    return Math.round(total * 100) / 100;
   }
 
   remainingAfterPayment(): number {
@@ -586,14 +607,27 @@ export class BankTransactionsComponent implements OnInit {
   payables = signal<any[]>([]);
   loadingPayables = signal(false);
   payablesModalOpen = signal(false);
-  selectedPayableId = signal<string>('');
-  originalPayableId = '';
+  selectedPayableIds = signal<string[]>([]);
+  /** Porción que cada obligación tenía en el pago original (para edición). */
+  originalPayableAmounts: Record<string, number> = {};
   payableFilter = '';
 
   get selectedPayable(): any | null {
-    return this.payables().find((p) => p.id === this.selectedPayableId()) || null;
+    const first = this.selectedPayableIds()[0];
+    return this.payables().find((p) => p.id === first) || null;
   }
 
+  get selectedPayablesList(): any[] {
+    const ids = this.selectedPayableIds();
+    return this.payables().filter((p) => ids.includes(p.id));
+  }
+
+  get selectedPayablesBalance(): number {
+    return Math.round(
+      this.selectedPayablesList.reduce((s, p) => s + Number(p.balanceAmount || 0), 0) * 100,
+    ) / 100;
+  }
+  
   openPayablesModal(): void {
     const supplierName = this.form.counterpartyName?.trim();
     if (!supplierName) {
@@ -601,16 +635,13 @@ export class BankTransactionsComponent implements OnInit {
       return;
     }
     this.payableFilter = '';
+    this.selectedPayableIds.set([]);
     this.loadingPayables.set(true);
     this.payablesModalOpen.set(true);
     this.financeService.getPayables({ supplierName }).subscribe({
       next: (data) => {
         const all = Array.isArray(data) ? data : [];
         const filtered = all.filter((p) => !['paid', 'cancelled'].includes(p.status));
-        if (this.originalPayableId && !filtered.some((p) => p.id === this.originalPayableId)) {
-          const current = this.payables().find((p) => p.id === this.originalPayableId);
-          if (current) filtered.unshift(current);
-        }
         this.payables.set(filtered);
         this.loadingPayables.set(false);
       },
@@ -621,24 +652,37 @@ export class BankTransactionsComponent implements OnInit {
     });
   }
 
-  selectPayable(p: any): void {
-    this.selectedPayableId.set(p.id);
-    if (!this.form.amount || Number(this.form.amount) <= 0) {
-      this.form.amount = Number(p.balanceAmount);
+    selectPayable(p: any): void {
+    const ids = this.selectedPayableIds();
+    this.selectedPayableIds.set(
+      ids.includes(p.id) ? ids.filter((x) => x !== p.id) : [...ids, p.id],
+    );
+  }
+
+  confirmPayablesSelection(): void {
+    if (!this.selectedPayableIds().length) {
+      this.showToast('Seleccione al menos una obligación', 'error');
+      return;
     }
     this.payablesModalOpen.set(false);
+    if (!this.form.amount || Number(this.form.amount) <= 0) {
+      this.form.amount = this.receivableAvailable();
+    }
   }
 
   clearSelectedPayable(): void {
-    this.selectedPayableId.set('');
+    this.selectedPayableIds.set([]);
   }
 
-  payableAvailable(): number {
-    const p = this.selectedPayable;
-    if (!p) return 0;
+    payableAvailable(): number {
     const editing = this.editingTx();
-    const ownPayment = editing && p.id === this.originalPayableId ? Number(editing.amount || 0) : 0;
-    return Math.round((Number(p.balanceAmount) + ownPayment) * 100) / 100;
+    const total = this.selectedPayableIds().reduce((sum, id) => {
+      const p = this.payables().find((x) => x.id === id);
+      if (!p) return sum;
+      const own = editing ? (this.originalPayableAmounts[id] ?? 0) : 0;
+      return sum + Number(p.balanceAmount) + own;
+    }, 0);
+    return Math.round(total * 100) / 100;
   }
 
   payableRemaining(): number {
@@ -671,9 +715,25 @@ export class BankTransactionsComponent implements OnInit {
   private loadPayablesForEdit(tx: any): void {
     this.loadingPayables.set(true);
     this.financeService.getLinkedPayable(tx.id).subscribe({
-      next: (linked) => {
-        const currentAp = linked?.accountPayable || null;
-        this.originalPayableId = currentAp?.id || '';
+            next: (linked) => {
+        // El backend devuelve payments[] con la porción de cada obligación.
+        const linkedPayments = Array.isArray(linked?.payments) && linked.payments.length
+          ? linked.payments
+          : linked?.accountPayable
+            ? [{ accountPayable: linked.accountPayable, amount: linked.paymentAmount }]
+            : [];
+        const linkedObs = linkedPayments
+          .map((p: any) => p.accountPayable || p.accountPayableId)
+          .filter(Boolean);
+        const linkedEntities = linkedPayments
+          .map((p: any) => p.accountPayable)
+          .filter(Boolean) as any[];
+        this.originalPayableAmounts = Object.fromEntries(
+          linkedPayments.map((p: any) => [
+            (p.accountPayable || p.accountPayableId)?.id || p.accountPayableId,
+            Number(p.amount) || 0,
+          ]),
+        );
         const query = tx.counterpartyName?.trim();
         const all$ = query ? this.financeService.getPayables({ supplierName: query }) : of([]);
         all$.subscribe({
@@ -681,17 +741,17 @@ export class BankTransactionsComponent implements OnInit {
             const list = (Array.isArray(all) ? all : []).filter(
               (p) => !['paid', 'cancelled'].includes(p.status),
             );
-            if (currentAp && !list.some((p) => p.id === currentAp.id)) {
-              list.unshift(currentAp);
+            for (const ob of linkedEntities) {
+              if (ob && !list.some((p) => p.id === ob.id)) list.unshift(ob);
             }
             this.payables.set(list);
-            if (currentAp) this.selectedPayableId.set(currentAp.id);
+            this.selectedPayableIds.set(linkedObs.map((o: any) => o.id || o));
             this.loadingPayables.set(false);
           },
           error: () => {
-            if (currentAp) {
-              this.payables.set([currentAp]);
-              this.selectedPayableId.set(currentAp.id);
+            if (linkedEntities.length) {
+              this.payables.set(linkedEntities);
+              this.selectedPayableIds.set(linkedObs.map((o: any) => o.id || o));
             }
             this.loadingPayables.set(false);
           },
@@ -1190,15 +1250,14 @@ export class BankTransactionsComponent implements OnInit {
     this.selectedBankId.set(tx.bankAccountId);
     const bank = this.banks().find((b) => b.id === tx.bankAccountId);
     this.bankQuery = bank ? this.bankLabel(bank) : '';
-    this.selectedReceivableId.set('');
-    this.originalReceivableId = '';
+        this.selectedReceivableIds.set([]);
+    this.originalReceivableAmounts = {};
     this.receivables.set([]);
     this.receivablesModalOpen.set(false);
-    this.selectedPayableId.set('');
-    this.originalPayableId = '';
+    this.selectedPayableIds.set([]);
+    this.originalPayableAmounts = {};
     this.payables.set([]);
     this.payablesModalOpen.set(false);
-    this.isModalOpen.set(true);
 
      if (this.isIncome && ['20', '46'].includes(tx.counterpartConceptCode)) {
       this.loadReceivablesForEdit(tx);
@@ -1211,29 +1270,43 @@ export class BankTransactionsComponent implements OnInit {
   private loadReceivablesForEdit(tx: any): void {
     this.loadingReceivables.set(true);
     this.financeService.getLinkedReceivable(tx.id).subscribe({
-      next: (linked) => {
-        const currentAr = linked?.accountReceivable || null;
-        this.originalReceivableId = currentAr?.id || '';
+                        next: (linked) => {
+        // El backend devuelve payments[] con la porción de cada obligación.
+        const linkedPayments = Array.isArray(linked?.payments) && linked.payments.length
+          ? linked.payments
+          : linked?.accountReceivable
+            ? [{ accountReceivable: linked.accountReceivable, amount: linked.paymentAmount }]
+            : [];
+        const linkedObs = linkedPayments
+          .map((p: any) => p.accountReceivable || p.accountReceivableId)
+          .filter(Boolean);
+        const linkedEntities = linkedPayments
+          .map((p: any) => p.accountReceivable)
+          .filter(Boolean) as any[];
+        this.originalReceivableAmounts = Object.fromEntries(
+          linkedPayments.map((p: any) => [
+            (p.accountReceivable || p.accountReceivableId)?.id || p.accountReceivableId,
+            Number(p.amount) || 0,
+          ]),
+        );
         const query = tx.counterpartyName?.trim();
-        const all$ = query
-          ? this.financeService.getReceivables({ customerName: query })
-          : of([]);
+        const all$ = query ? this.financeService.getReceivables({ customerName: query }) : of([]);
         all$.subscribe({
           next: (all) => {
             const list = (Array.isArray(all) ? all : []).filter(
               (r) => !['paid', 'written_off', 'cancelled'].includes(r.status),
             );
-            if (currentAr && !list.some((r) => r.id === currentAr.id)) {
-              list.unshift(currentAr);
+            for (const ob of linkedEntities) {
+              if (ob && !list.some((r) => r.id === ob.id)) list.unshift(ob);
             }
             this.receivables.set(list);
-            if (currentAr) this.selectedReceivableId.set(currentAr.id);
+            this.selectedReceivableIds.set(linkedObs.map((o: any) => o.id || o));
             this.loadingReceivables.set(false);
           },
           error: () => {
-            if (currentAr) {
-              this.receivables.set([currentAr]);
-              this.selectedReceivableId.set(currentAr.id);
+            if (linkedEntities.length) {
+              this.receivables.set(linkedEntities);
+              this.selectedReceivableIds.set(linkedObs.map((o: any) => o.id || o));
             }
             this.loadingReceivables.set(false);
           },
@@ -1324,10 +1397,10 @@ export class BankTransactionsComponent implements OnInit {
         this.showToast('Seleccione el fondo de caja de donde sale el efectivo', 'error');
         return;
       }
-      if (this.isReceivableSettlement && !this.selectedReceivableId()) {
-        this.showToast('Seleccione la obligación de cobro a liquidar', 'error');
-        return;
-      }
+      if (this.isReceivableSettlement && !this.selectedReceivableIds().length) {
+  this.showToast('Seleccione la(s) obligación(es) de cobro a liquidar', 'error');
+  return;
+}
       if (this.isReceivableSettlement && this.remainingAfterPayment() < -0.009) {
         this.showToast(
           `El monto excede el saldo pendiente de la obligación (${this.formatCurrency(this.receivableAvailable())})`,
@@ -1335,10 +1408,10 @@ export class BankTransactionsComponent implements OnInit {
         );
         return;
       }
-      if (this.isPayableSettlement && !this.selectedPayableId()) {
-        this.showToast('Seleccione la obligación de pago a liquidar', 'error');
-        return;
-      }
+      if (this.isPayableSettlement && !this.selectedPayableIds().length) {
+  this.showToast('Seleccione la(s) obligación(es) de pago a liquidar', 'error');
+  return;
+}
       if (this.isPayableSettlement && this.payableRemaining() < -0.009) {
         this.showToast(
           `El monto excede el saldo pendiente de la obligación (${this.formatCurrency(this.payableAvailable())})`,
@@ -1444,13 +1517,15 @@ export class BankTransactionsComponent implements OnInit {
       }
 
       const wasReceivable = ['20', '46'].includes(editing?.counterpartConceptCode ?? '');
-      const wasPayable = ['21', '47'].includes(editing?.counterpartConceptCode ?? '');
-      const isPayableNow = this.isPayableSettlement;
-      if (wasPayable || isPayableNow) {
-        basePayload.accountPayableId = isPayableNow
-          ? this.selectedPayableId() || null
-          : null;
-      }
+const wasPayable = ['21', '47'].includes(editing?.counterpartConceptCode ?? '');
+const isPayableNow = this.isPayableSettlement;
+const isReceivableNow = this.isReceivableSettlement;
+if (wasReceivable || isReceivableNow) {
+  basePayload.accountReceivableIds = isReceivableNow ? this.selectedReceivableIds() : [];
+}
+if (wasPayable || isPayableNow) {
+  basePayload.accountPayableIds = isPayableNow ? this.selectedPayableIds() : [];
+}
     }
 
     const payloadForUpdate =
@@ -1512,12 +1587,12 @@ export class BankTransactionsComponent implements OnInit {
     this.employeeQuery = '';
     this.thirdPartyType = 'customer';
     this.bankQuery = '';
-    this.selectedReceivableId.set('');
-    this.originalReceivableId = '';
+    this.selectedReceivableIds.set([]);
+    this.originalReceivableAmounts = {};
     this.receivables.set([]);
     this.receivablesModalOpen.set(false);
-    this.selectedPayableId.set('');
-    this.originalPayableId = '';
+    this.selectedPayableIds.set([]);
+    this.originalPayableAmounts = {};
     this.payables.set([]);
     this.payablesModalOpen.set(false);
   }

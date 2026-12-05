@@ -297,6 +297,30 @@
               }
             </div>
           }
+          <!-- Trabajador -->
+          @if (selectedConcept?.requiresEmployee) {
+            <div class="relative sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ counterpartyLabel() }} *</label>
+              <input [ngModel]="employeeQuery" (ngModelChange)="employeeQuery = $event; onEmployeeInput($event)" name="employeeName"
+                     (focus)="employeeDrop.set(true)" (blur)="onEmployeeBlur()"
+                     placeholder="Filtrar trabajador" autocomplete="off"
+                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              @if (employeeDrop()) {
+                <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
+                  @for (e of filteredEmployees(employeeQuery); track e.id) {
+                    <button type="button" (mousedown)="selectEmployee(e)"
+                            class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
+                      {{ employeeName(e) }}
+                      @if (e.employeeCode) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ e.employeeCode }}</span> }
+                    </button>
+                  }
+                  @if (!filteredEmployees(employeeQuery).length) {
+                    <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin trabajadores que coincidan</div>
+                  }
+                </div>
+              }
+            </div>
+          }
 
           <!-- Obligación de cobro (concepto 20 en ingresos, creación y edición) -->
           @if (isReceivableSettlement) {
@@ -304,20 +328,32 @@
               <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Obligación de cobro {{ editingTx() ? 'vinculada' : 'a liquidar' }} *
               </label>
-              <div class="flex items-stretch gap-2">
-                <div class="flex-1 min-w-0 flex items-center gap-2 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/40 text-sm">
-                  @if (selectedReceivable; as rec) {
-                    <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ rec.arNumber }}</span>
-                    @if (rec.invoiceNumber) {
-                      <span class="text-slate-500 dark:text-slate-400 truncate">· Fact. {{ rec.invoiceNumber }}</span>
-                    }
-                    <span class="ml-auto font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">{{ formatCurrency(rec.balanceAmount) }}</span>
-                    <button type="button" (click)="clearSelectedReceivable()" title="Quitar obligación"
-                            class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                    </button>
+                           <div class="flex items-stretch gap-2">
+                                <div class="flex-1 min-w-0 border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900/40 text-sm overflow-hidden">
+                  @if (selectedReceivablesList.length) {
+                    <div class="px-3 py-2 space-y-1.5 max-h-36 overflow-y-auto">
+                      @for (rec of selectedReceivablesList; track rec.id) {
+                        <div class="flex items-center gap-2">
+                          <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ rec.arNumber }}</span>
+                          @if (rec.invoiceNumber) {
+                            <span class="text-xs text-slate-500 dark:text-slate-400 truncate">Fact. {{ rec.invoiceNumber }}</span>
+                          }
+                          <span class="ml-auto font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">{{ formatCurrency(rec.balanceAmount) }}</span>
+                          <button type="button" (click)="selectReceivable(rec)" title="Quitar esta obligación"
+                                  class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                          </button>
+                        </div>
+                      }
+                    </div>
+                    <div class="flex items-center justify-between px-3 py-1.5 bg-slate-100 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 text-xs">
+                      <span class="text-slate-500 dark:text-slate-400">{{ selectedReceivablesList.length }} obligación(es) seleccionada(s)</span>
+                      <span class="font-semibold text-slate-700 dark:text-slate-300">Total: {{ formatCurrency(selectedReceivablesBalance) }}</span>
+                    </div>
                   } @else {
-                    <span class="text-slate-400 dark:text-slate-500">Ninguna obligación seleccionada</span>
+                    <div class="px-3 py-2 text-slate-400 dark:text-slate-500 truncate">
+                      {{ loadingReceivables() ? 'Cargando obligaciones...' : 'Ninguna obligación seleccionada' }}
+                    </div>
                   }
                 </div>
                 <button type="button" (click)="openReceivablesModal()" title="Buscar obligaciones de cobro del cliente"
@@ -328,12 +364,12 @@
                 </button>
               </div>
 
-              @if (selectedReceivable && remainingAfterPayment() > 0.009) {
+              @if (selectedReceivableIds().length && remainingAfterPayment() > 0.009) {
                 <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                  Cobro parcial: tras este cobro la obligación quedará con un saldo pendiente de
+                  Cobro parcial: tras este cobro las obligaciones quedarán con un saldo pendiente total de
                   <span class="font-semibold">{{ formatCurrency(remainingAfterPayment()) }}</span>.
                 </p>
-              }
+              } 
               <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 @if (editingTx()) {
                   Si cambias o quitas la obligación, el pago anterior se revierte y la factura vuelve a su estado anterior.
@@ -382,22 +418,34 @@
                 Obligación de pago {{ editingTx() ? 'vinculada' : 'a liquidar' }} *
               </label>
               <div class="flex items-stretch gap-2">
-                <div class="flex-1 min-w-0 flex items-center gap-2 border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/40 text-sm">
-                  @if (selectedPayable; as ap) {
-                    <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ ap.apNumber }}</span>
-                    @if (ap.invoiceNumber || ap.purchaseNumber) {
-                      <span class="text-slate-500 dark:text-slate-400 truncate">· {{ ap.invoiceNumber || ap.purchaseNumber }}</span>
-                    }
-                    <span class="ml-auto font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">{{ formatCurrency(ap.balanceAmount) }}</span>
-                    <button type="button" (click)="clearSelectedPayable()" title="Quitar obligación"
-                            class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                    </button>
+                                <div class="flex-1 min-w-0 border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-900/40 text-sm overflow-hidden">
+                  @if (selectedPayablesList.length) {
+                    <div class="px-3 py-2 space-y-1.5 max-h-36 overflow-y-auto">
+                      @for (ap of selectedPayablesList; track ap.id) {
+                        <div class="flex items-center gap-2">
+                          <span class="font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ ap.apNumber }}</span>
+                          @if (ap.invoiceNumber || ap.purchaseNumber) {
+                            <span class="text-xs text-slate-500 dark:text-slate-400 truncate">{{ ap.invoiceNumber || ap.purchaseNumber }}</span>
+                          }
+                          <span class="ml-auto font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">{{ formatCurrency(ap.balanceAmount) }}</span>
+                          <button type="button" (click)="selectPayable(ap)" title="Quitar esta obligación"
+                                  class="shrink-0 text-slate-400 hover:text-red-500 transition-colors">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                          </button>
+                        </div>
+                      }
+                    </div>
+                    <div class="flex items-center justify-between px-3 py-1.5 bg-slate-100 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 text-xs">
+                      <span class="text-slate-500 dark:text-slate-400">{{ selectedPayablesList.length }} obligación(es) seleccionada(s)</span>
+                      <span class="font-semibold text-slate-700 dark:text-slate-300">Total: {{ formatCurrency(selectedPayablesBalance) }}</span>
+                    </div>
                   } @else {
-                    <span class="text-slate-400 dark:text-slate-500">Ninguna obligación seleccionada</span>
+                    <div class="px-3 py-2 text-slate-400 dark:text-slate-500 truncate">
+                      {{ loadingPayables() ? 'Cargando obligaciones...' : 'Ninguna obligación seleccionada' }}
+                    </div>
                   }
                 </div>
-                <button type="button" (click)="openPayablesModal()" title="Buscar obligaciones de pago del proveedor"
+                            <button type="button" (click)="openPayablesModal()" title="Buscar obligaciones de pago del proveedor"
                         class="shrink-0 inline-flex items-center justify-center w-10 rounded-lg border border-blue-600 bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-sm">
                   <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
@@ -405,45 +453,12 @@
                 </button>
               </div>
 
-              @if (selectedPayable && payableRemaining() > 0.009) {
+              @if (selectedPayableIds().length && payableRemaining() > 0.009) {
                 <p class="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                  Pago parcial: tras este pago la obligación quedará con un saldo pendiente de
+                  Pago parcial: tras este pago las obligaciones quedarán con un saldo pendiente total de
                   <span class="font-semibold">{{ formatCurrency(payableRemaining()) }}</span>.
                 </p>
-              }
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                @if (editingTx()) {
-                  Si cambias o quitas la obligación, el pago anterior se revierte.
-                } @else {
-                  La obligación seleccionada se liquidará automáticamente al guardar el comprobante.
-                }
-              </p>
-            </div>
-          }
-
-
-          <!-- Trabajador -->
-          @if (selectedConcept?.requiresEmployee) {
-            <div class="relative sm:col-span-2">
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ counterpartyLabel() }} *</label>
-              <input [ngModel]="employeeQuery" (ngModelChange)="employeeQuery = $event; onEmployeeInput($event)" name="employeeName"
-                     (focus)="employeeDrop.set(true)" (blur)="onEmployeeBlur()"
-                     placeholder="Filtrar trabajador" autocomplete="off"
-                     class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              @if (employeeDrop()) {
-                <div class="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg shadow-lg">
-                  @for (e of filteredEmployees(employeeQuery); track e.id) {
-                    <button type="button" (mousedown)="selectEmployee(e)"
-                            class="w-full text-left px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors text-slate-900 dark:text-white">
-                      {{ employeeName(e) }}
-                      @if (e.employeeCode) { <span class="text-xs text-slate-500 dark:text-slate-400">· {{ e.employeeCode }}</span> }
-                    </button>
-                  }
-                  @if (!filteredEmployees(employeeQuery).length) {
-                    <div class="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">Sin trabajadores que coincidan</div>
-                  }
-                </div>
-              }
+              }    
             </div>
           }
 
@@ -660,7 +675,7 @@
               <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
                 @for (rec of filteredReceivables(); track rec.id) {
                   <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
-                      [class.bg-blue-50]="rec.id === selectedReceivableId()"
+                      [class.bg-blue-50]="selectedReceivableIds().includes(rec.id)"
                       (click)="selectReceivable(rec)">
                     <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ rec.arNumber }}</td>
                     <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ rec.invoiceNumber || '—' }}</td>
@@ -672,7 +687,7 @@
                       <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium" [class]="receivableStatus(rec).css">{{ receivableStatus(rec).label }}</span>
                     </td>
                     <td class="px-3 py-2 text-right">
-                      @if (rec.id === selectedReceivableId()) {
+                      @if (selectedReceivableIds().includes(rec.id)) {
                         <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                       } @else {
                         <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
@@ -690,6 +705,21 @@
             </table>
           </div>
         }
+                <div class="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700">
+          <span class="text-sm text-slate-600 dark:text-slate-300">
+            {{ selectedReceivableIds().length }} obligación(es) seleccionada(s)
+          </span>
+          <div class="flex gap-2">
+            <button type="button" (click)="closeReceivablesModal()"
+                    class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+              Cancelar
+            </button>
+            <button type="button" (click)="confirmReceivablesSelection()"
+                    class="px-4 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors font-medium">
+              Aceptar
+            </button>
+          </div>
+        </div>
       </div>
     </app-modal>
   }
@@ -725,7 +755,7 @@
               <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
                 @for (ap of filteredPayables(); track ap.id) {
                   <tr class="transition-colors cursor-pointer hover:bg-blue-50/60 dark:hover:bg-blue-900/20"
-                      [class.bg-blue-50]="ap.id === selectedPayableId()"
+                      [class.bg-blue-50]="selectedPayableIds().includes(ap.id)"
                       (click)="selectPayable(ap)">
                     <td class="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{{ ap.apNumber }}</td>
                     <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ ap.invoiceNumber || ap.purchaseNumber || '—' }}</td>
@@ -737,7 +767,7 @@
                       <span class="inline-block text-xs px-2 py-0.5 rounded-full font-medium" [class]="payableStatus(ap).css">{{ payableStatus(ap).label }}</span>
                     </td>
                     <td class="px-3 py-2 text-right">
-                      @if (ap.id === selectedPayableId()) {
+                      @if (selectedPayableIds().includes(ap.id)) {
                         <svg class="w-5 h-5 text-blue-600 dark:text-blue-400 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                       } @else {
                         <span class="text-xs font-medium text-blue-600 dark:text-blue-400">Seleccionar</span>
@@ -755,6 +785,21 @@
             </table>
           </div>
         }
+                <div class="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700">
+          <span class="text-sm text-slate-600 dark:text-slate-300">
+            {{ selectedPayableIds().length }} obligación(es) seleccionada(s)
+          </span>
+          <div class="flex gap-2">
+            <button type="button" (click)="closePayablesModal()"
+                    class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+              Cancelar
+            </button>
+            <button type="button" (click)="confirmPayablesSelection()"
+                    class="px-4 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors font-medium">
+              Aceptar
+            </button>
+          </div>
+        </div>
       </div>
     </app-modal>
   }

@@ -84,6 +84,7 @@ import { AccountPayable } from './entities/account-payable.entity';
 import { BankAccount } from './entities/bank-account.entity';
 import { BankTransaction } from './entities/bank-transaction.entity';
 import { Payment } from './entities/payment.entity';
+import { PaymentAllocation } from './entities/payment-allocation.entity';
 import { Supplier } from './entities/supplier.entity';
 import { PurchaseOrder } from './entities/purchase-order.entity';
 import { PurchaseOrderItem } from './entities/purchase-order-item.entity';
@@ -177,6 +178,7 @@ import { DocumentSequence } from './entities/document-sequence.entity';
           BankAccount,
           BankTransaction,
           Payment,
+          PaymentAllocation,
           Supplier,
           PurchaseOrder,
           PurchaseOrderItem,

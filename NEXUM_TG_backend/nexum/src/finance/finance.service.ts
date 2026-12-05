@@ -1,12 +1,13 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Not, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Not, Repository } from 'typeorm';
 import { Invoice } from '../entities/invoice.entity';
 import { AccountReceivable } from '../entities/account-receivable.entity';
 import { AccountPayable } from '../entities/account-payable.entity';
 import { BankAccount } from '../entities/bank-account.entity';
 import { BankTransaction } from '../entities/bank-transaction.entity';
 import { Payment } from '../entities/payment.entity';
+import { PaymentAllocation } from '../entities/payment-allocation.entity';
 import { CashRegister } from '../entities/cash-register.entity';
 import { CashMovement } from '../entities/cash-movement.entity';
 import { BankReconciliation } from '../entities/bank-reconciliation.entity';
@@ -227,6 +228,14 @@ interface PaymentVoucherExtras {
   counterpartSubaccount?: string;
   counterpartSubaccountName?: string;
   voucherRate?: number;
+  /** Una línea de contrapartida por obligación (multi-liquidación). */
+  counterpartAllocations?: {
+    accountCode?: string;
+    subaccountCode?: string | null;
+    subaccountName?: string | null;
+    amount: number;
+    reference?: string | null;
+  }[];
 }
 
 /** Devuelve solo las propiedades permitidas presentes en `data`. */
@@ -1650,10 +1659,10 @@ export class FinanceService {
       await this.createAdvanceVoucher(companyId, saved, manager);
     }
 
-    if (data.accountReceivableId) {
+    if (data.accountReceivableId || (Array.isArray(data.accountReceivableIds) && data.accountReceivableIds.length)) {
       await this.settleReceivableFromBankTransaction(companyId, saved, data, manager);
     }
-    if (data.accountPayableId) {
+    if (data.accountPayableId || (Array.isArray(data.accountPayableIds) && data.accountPayableIds.length)) {
       await this.settlePayableFromBankTransaction(companyId, saved, data, manager);
     }
 
@@ -1807,9 +1816,9 @@ export class FinanceService {
   }
 
   /**
-   * Liquida una CxC a partir de un comprobante bancario de ingreso.
+   * Liquida una o varias CxC del mismo cliente a partir de un comprobante bancario de ingreso.
    *
-   * - Valida que la obligación exista, pertenezca a la empresa y esté pendiente.
+   * - Valida que las obligaciones existan, sean del mismo cliente y estén pendientes.
    * - Valida que el monto no exceda el saldo pendiente.
    * - Crea el `Payment` (ligado por `referenceNumber` al comprobante).
    * - Actualiza paidAmount / balanceAmount / status / lastPaymentDate.
@@ -1824,32 +1833,22 @@ export class FinanceService {
     data: any,
     manager: EntityManager,
   ): Promise<void> {
-    const arRepo = manager.getRepository(AccountReceivable);
+       const arRepo = manager.getRepository(AccountReceivable);
     const paymentRepo = manager.getRepository(Payment);
 
-    const ar = await arRepo.findOne({
-      where: { id: data.accountReceivableId, companyId },
-    });
-    if (!ar) {
-      throw new NotFoundException('Obligación de cobro no encontrada');
-    }
-    if (['paid', 'written_off', 'cancelled'].includes(ar.status)) {
-      const label =
-        ar.status === 'paid'
-          ? 'cobrada'
-          : ar.status === 'written_off'
-            ? 'dada de baja'
-            : 'cancelada';
-      throw new BadRequestException(`La obligación ${ar.arNumber} ya está ${label}`);
+    // Acepta ID simple o array de IDs (multi-liquidación).
+    const arIds = Array.isArray(data.accountReceivableIds) && data.accountReceivableIds.length
+      ? data.accountReceivableIds
+      : data.accountReceivableId ? [data.accountReceivableId] : [];
+    if (!arIds.length) {
+      throw new BadRequestException('Seleccione la obligación de cobro a liquidar');
     }
 
     const amount = Number(bankTx.amount);
-    if (amount - Number(ar.balanceAmount) > 0.01) {
-      throw new BadRequestException(
-        `El monto (${amount.toFixed(2)}) excede el saldo pendiente de ` +
-          `${ar.arNumber} (${Number(ar.balanceAmount).toFixed(2)})`,
-      );
-    }
+    const allocations = await this.resolveObligationAllocations(
+      companyId, arIds, undefined, amount, manager,
+    );
+    const firstAr = allocations[0].ar!;
 
     const paymentNumber = await this.sequenceService.nextFormatted(
       companyId,
@@ -1870,32 +1869,48 @@ export class FinanceService {
       description: `Cobro desde comprobante ${bankTx.transactionNumber}`,
       referenceNumber: bankTx.transactionNumber,
       bankAccountId: bankTx.bankAccountId,
-      accountReceivableId: ar.id,
+      accountReceivableId: firstAr.id,
       status: 'completed' as any,
     } as Partial<Payment>);
     await paymentRepo.save(payment);
 
-    ar.paidAmount = Math.round((Number(ar.paidAmount) + amount) * 100) / 100;
-    ar.balanceAmount =
-      Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
-    ar.lastPaymentDate = bankTx.transactionDate;
-    ar.lastPaymentAmount = amount;
-    ar.status = (ar.balanceAmount <= 0.009 ? 'paid' : 'partial') as any;
-    await arRepo.save(ar);
-
-    await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
-    
-    // CxC de trabajador: la liquidación debe acreditar la 334 con su
-    // subcuenta, igual que el comprobante de reconocimiento.
-    let receivableSubaccountName: string | undefined;
-    if (ar.receivableSubaccount) {
-      const sub = await manager.getRepository(Account).findOneBy({
+    // Guardar allocations y aplicar cada porción a su CxC.
+    // En serie para que createdAt conserve el orden de selección.
+    const allocRepo = manager.getRepository(PaymentAllocation);
+    const counterpartAllocations: NonNullable<PaymentVoucherExtras['counterpartAllocations']> = [];
+    for (const a of allocations) {
+      const ar = a.ar!;
+      await allocRepo.save(
+        allocRepo.create({
+          paymentId: payment.id,
+          companyId,
+          accountReceivableId: ar.id,
+          amount: a.amount,
+        }),
+      );
+      await this.applyObligationPortion(
         companyId,
-        code: ar.receivableSubaccount,
-      });
-      receivableSubaccountName = sub?.name;
-    }
+        payment,
+        { accountReceivableId: ar.id, amount: a.amount },
+        manager,
+      );
 
+      let subName: string | undefined;
+      if (ar.receivableSubaccount) {
+        const sub = await manager.getRepository(Account).findOneBy({
+          companyId,
+          code: ar.receivableSubaccount,
+        });
+        subName = sub?.name;
+      }
+      counterpartAllocations.push({
+        accountCode: ar.thirdPartyType === 'worker' ? '334' : '135',
+        subaccountCode: ar.receivableSubaccount || null,
+        subaccountName: subName,
+        amount: a.amount,
+        reference: this.receivableReference(ar),
+      });
+    }
 
     try {
       await this.createPaymentVoucher(
@@ -1906,22 +1921,12 @@ export class FinanceService {
           paymentMethod: 'bank_transfer',
           amount,
           paymentDate: bankTx.transactionDate,
-          description: this.receivablePaymentDescription(ar, bankTx.transactionNumber),
-          counterpartReference: this.receivableReference(ar),
+          description: this.receivablePaymentDescription(firstAr, bankTx.transactionNumber),
+          counterpartReference: this.receivableReference(firstAr),
           performedBy: 'Sistema',
         },
         manager,
-        ar.thirdPartyType === 'worker' || ar.receivableSubaccount
-          ? {
-              ...(ar.thirdPartyType === 'worker' ? { counterpartAccount: '334' } : {}),
-              ...(ar.receivableSubaccount
-                ? {
-                    counterpartSubaccount: ar.receivableSubaccount,
-                    counterpartSubaccountName: receivableSubaccountName,
-                  }
-                : {}),
-            }
-          : undefined,
+        { counterpartAllocations },
       );
     } catch (error) {
       this.logger.error(
@@ -1932,13 +1937,13 @@ export class FinanceService {
     }
 
     this.logger.log(
-      `CxC ${ar.arNumber} liquidada por $${amount.toFixed(2)} desde ` +
+      `${arIds.length} CxC liquidadas por $${amount.toFixed(2)} desde ` +
         `BankTransaction ${bankTx.transactionNumber}`,
-    );
+    );  
   }
 
   /**
-   * Liquida una CxP a partir de un comprobante bancario de egreso
+   * Liquida una o varias CxP del mismo proveedor a partir de un comprobante bancario de egreso
    * (concepto 21). Es el equivalente de
    * {@link settleReceivableFromBankTransaction} para obligaciones de pago:
    * crea el `Payment` ligado por `referenceNumber` al comprobante, rebaja la
@@ -1950,28 +1955,22 @@ export class FinanceService {
     data: any,
     manager: EntityManager,
   ): Promise<void> {
-    const apRepo = manager.getRepository(AccountPayable);
+        const apRepo = manager.getRepository(AccountPayable);
     const paymentRepo = manager.getRepository(Payment);
 
-    const ap = await apRepo.findOne({
-      where: { id: data.accountPayableId, companyId },
-    });
-    if (!ap) {
-      throw new NotFoundException('Obligación de pago no encontrada');
-    }
-    if (['paid', 'cancelled'].includes(ap.status)) {
-      throw new BadRequestException(
-        `La obligación ${ap.apNumber} ya está ${ap.status === 'paid' ? 'saldada' : 'anulada'}`,
-      );
+    // Acepta ID simple o array de IDs (multi-liquidación).
+    const apIds = Array.isArray(data.accountPayableIds) && data.accountPayableIds.length
+      ? data.accountPayableIds
+      : data.accountPayableId ? [data.accountPayableId] : [];
+    if (!apIds.length) {
+      throw new BadRequestException('Seleccione la obligación de pago a liquidar');
     }
 
     const amount = Number(bankTx.amount);
-    if (amount - Number(ap.balanceAmount) > 0.01) {
-      throw new BadRequestException(
-        `El monto (${amount.toFixed(2)}) excede el saldo pendiente de ` +
-          `${ap.apNumber} (${Number(ap.balanceAmount).toFixed(2)})`,
-      );
-    }
+    const allocations = await this.resolveObligationAllocations(
+      companyId, undefined, apIds, amount, manager,
+    );
+    const firstAp = allocations[0].ap!;
 
     const paymentNumber = await this.sequenceService.nextFormatted(
       companyId,
@@ -1992,18 +1991,37 @@ export class FinanceService {
       description: `Pago desde comprobante ${bankTx.transactionNumber}`,
       referenceNumber: bankTx.transactionNumber,
       bankAccountId: bankTx.bankAccountId,
-      accountPayableId: ap.id,
+      accountPayableId: firstAp.id,
       status: 'completed' as any,
     } as Partial<Payment>);
     await paymentRepo.save(payment);
 
-    ap.paidAmount = Math.round((Number(ap.paidAmount) + amount) * 100) / 100;
-    ap.balanceAmount =
-      Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
-    ap.lastPaymentDate = bankTx.transactionDate;
-    ap.lastPaymentAmount = amount;
-    ap.status = (ap.balanceAmount <= 0.009 ? 'paid' : 'partial') as any;
-    await apRepo.save(ap);
+    // Guardar allocations y aplicar cada porción a su CxP.
+    // En serie para que createdAt conserve el orden de selección.
+    const allocRepo = manager.getRepository(PaymentAllocation);
+    const counterpartAllocations: NonNullable<PaymentVoucherExtras['counterpartAllocations']> = [];
+    for (const a of allocations) {
+      const ap = a.ap!;
+      await allocRepo.save(
+        allocRepo.create({
+          paymentId: payment.id,
+          companyId,
+          accountPayableId: ap.id,
+          amount: a.amount,
+        }),
+      );
+      await this.applyObligationPortion(
+        companyId,
+        payment,
+        { accountPayableId: ap.id, amount: a.amount },
+        manager,
+      );
+      counterpartAllocations.push({
+        accountCode: ap.accountCode || undefined,
+        amount: a.amount,
+        reference: ap.supplierNit || ap.supplierName,
+      });
+    }
 
     try {
       await this.createPaymentVoucher(
@@ -2014,13 +2032,13 @@ export class FinanceService {
           paymentMethod: 'bank_transfer',
           amount,
           paymentDate: bankTx.transactionDate,
-          description: `Pago CxP ${ap.apNumber} (comp. ${bankTx.transactionNumber})`,
-          counterpartAccount: ap.accountCode || undefined,
-          counterpartReference: ap.supplierNit || ap.supplierName,
+          description: `Pago CxP ${firstAp.apNumber} (comp. ${bankTx.transactionNumber})`,
+          counterpartReference: firstAp.supplierNit || firstAp.supplierName,
           bankAccountId: bankTx.bankAccountId,
           performedBy: 'Sistema',
         },
         manager,
+        { counterpartAllocations },
       );
     } catch (error) {
       this.logger.error(
@@ -2031,11 +2049,11 @@ export class FinanceService {
     }
 
     this.logger.log(
-      `CxP ${ap.apNumber} liquidada por $${amount.toFixed(2)} desde ` +
+      `${apIds.length} CxP liquidadas por $${amount.toFixed(2)} desde ` +
         `BankTransaction ${bankTx.transactionNumber}`,
     );
+    
   }
-
   /**
    * Comprobante contable de una Carga Inicial: lleva a Contabilidad el saldo
    * que el negocio ya tenía en el banco antes de comenzar a usar el sistema.
@@ -2410,83 +2428,187 @@ export class FinanceService {
     return { created, skipped, errors };
   }
 
-  /**
-   * Devuelve la CxC vinculada al comprobante bancario (vía el `Payment` con
-   * `referenceNumber = transactionNumber`). Devuelve `null` si no hay vínculo.
+   /**
+   * Devuelve las CxC vinculadas al comprobante bancario (vía el `Payment` con
+   * `referenceNumber = transactionNumber`). `accountReceivable` conserva la
+   * primera por compatibilidad; `payments[]` trae todas las obligaciones.
+   * Devuelve `null` si no hay vínculo.
    */
   async getLinkedReceivable(companyId: number, txId: string) {
-    const tx = await this.txRepo.findOneBy({ id: txId, companyId });
-    if (!tx) throw new NotFoundException('Transacción no encontrada');
+  const tx = await this.txRepo.findOneBy({ id: txId, companyId });
+  if (!tx) throw new NotFoundException('Transacción no encontrada');
 
-    const payment = await this.paymentRepo.findOne({
-      where: {
-        companyId,
-        referenceNumber: tx.transactionNumber,
-        paymentType: 'receivable' as any,
-      },
-    });
-    if (!payment?.accountReceivableId) return null;
+  const payment = await this.paymentRepo.findOne({
+    where: {
+      companyId,
+      referenceNumber: tx.transactionNumber,
+      paymentType: 'receivable' as any,
+    },
+    relations: ['allocations', 'allocations.accountReceivable'],
+  });
+  if (!payment) return null;
 
+      const allocsWithAr = (payment.allocations || []).filter(
+    (a) => !!a.accountReceivableId,
+  );
+
+     // Pagos antiguos sin allocations: fallback al campo simple.
+  if (!allocsWithAr.length && payment.accountReceivableId) {
     const ar = await this.arRepo.findOne({
       where: { id: payment.accountReceivableId, companyId },
     });
     if (!ar) return null;
-
     return {
       paymentId: payment.id,
       paymentNumber: payment.paymentNumber,
       paymentAmount: Number(payment.amount),
       accountReceivable: ar,
+      accountReceivableId: ar.id,
+      payments: [
+        {
+          amount: Number(payment.amount),
+          accountReceivable: ar,
+          accountReceivableId: ar.id,
+        },
+      ],
     };
   }
 
-  /**
-   * Devuelve la CxP vinculada al comprobante bancario de egreso (vía el
-   * `Payment` con `referenceNumber = transactionNumber`). Equivalente de
-   * {@link getLinkedReceivable} para obligaciones de pago.
-   */
-  async getLinkedPayable(companyId: number, txId: string) {
-    const tx = await this.txRepo.findOneBy({ id: txId, companyId });
-    if (!tx) throw new NotFoundException('Transacción no encontrada');
+  if (!allocsWithAr.length) return null;
 
-    const payment = await this.paymentRepo.findOne({
-      where: {
-        companyId,
-        referenceNumber: tx.transactionNumber,
-        paymentType: 'payable' as any,
-      },
+
+  // Cargar CxC que no vinieron por relations.
+  const missingIds = allocsWithAr
+    .filter((a) => !a.accountReceivable)
+    .map((a) => a.accountReceivableId!)
+    .filter((x): x is string => !!x);
+  const arById = new Map<string, AccountReceivable>();
+  if (missingIds.length) {
+    const ars = await this.arRepo.find({
+      where: { companyId, id: In(missingIds) },
     });
-    if (!payment?.accountPayableId) return null;
+    for (const ar of ars) arById.set(ar.id, ar);
+  }
+   const enriched = allocsWithAr
+    .map((a) => {
+      const ar = a.accountReceivable ?? arById.get(a.accountReceivableId!) ?? null;
+      return ar
+        ? {
+            amount: Number(a.amount),
+            accountReceivable: ar,
+            accountReceivableId: ar.id,
+          }
+        : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+    const first = enriched[0];
+  return {
+    paymentId: payment.id,
+    paymentNumber: payment.paymentNumber,
+    paymentAmount: Number(payment.amount),
+    accountReceivable: first?.accountReceivable ?? null,
+    accountReceivableId: first?.accountReceivableId ?? null,
+    payments: enriched,
+  };
+}
 
+  async getLinkedPayable(companyId: number, txId: string) {
+  const tx = await this.txRepo.findOneBy({ id: txId, companyId });
+  if (!tx) throw new NotFoundException('Transacción no encontrada');
+
+  const payment = await this.paymentRepo.findOne({
+    where: {
+      companyId,
+      referenceNumber: tx.transactionNumber,
+      paymentType: 'payable' as any,
+    },
+    relations: ['allocations', 'allocations.accountPayable'],
+  });
+  if (!payment) return null;
+
+  const allocsWithAp = (payment.allocations || []).filter(
+    (a) => !!a.accountPayableId,
+  );
+
+  if (!allocsWithAp.length && payment.accountPayableId) {
     const ap = await this.apRepo.findOne({
       where: { id: payment.accountPayableId, companyId },
     });
     if (!ap) return null;
-
     return {
       paymentId: payment.id,
       paymentNumber: payment.paymentNumber,
       paymentAmount: Number(payment.amount),
       accountPayable: ap,
+      accountPayableId: ap.id,
+      payments: [
+        {
+          amount: Number(payment.amount),
+          accountPayable: ap,
+          accountPayableId: ap.id,
+        },
+      ],
     };
   }
 
-  /**
-   * Revierte el `Payment` de una liquidación de CxC:
-   *  - Restaura `paidAmount` / `balanceAmount` / `status` de la CxC.
-   *  - Sincroniza el estado de la factura origen.
-   *  - Cancela los vouchers asociados al `Payment`.
-   *  - Elimina el `Payment`.
-   */
-  private async revertLinkedReceivablePayment(
-    companyId: number,
-    payment: Payment,
-    manager: EntityManager,
-  ): Promise<void> {
-    await this.revertPaymentObligation(companyId, payment, manager);
-    await this.cancelPaymentVouchers(companyId, payment, manager);
-    await manager.getRepository(Payment).remove(payment);
+  if (!allocsWithAp.length) return null;
+
+  const missingIds = allocsWithAp
+    .filter((a) => !a.accountPayable)
+    .map((a) => a.accountPayableId!)
+    .filter((x): x is string => !!x);
+  const apById = new Map<string, AccountPayable>();
+  if (missingIds.length) {
+    const aps = await this.apRepo.find({
+      where: { companyId, id: In(missingIds) },
+    });
+    for (const ap of aps) apById.set(ap.id, ap);
   }
+
+  const enriched = allocsWithAp
+    .map((a) => {
+      const ap = a.accountPayable ?? apById.get(a.accountPayableId!) ?? null;
+      return ap
+        ? {
+            amount: Number(a.amount),
+            accountPayable: ap,
+            accountPayableId: ap.id,
+          }
+        : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const first = enriched[0];
+  return {
+    paymentId: payment.id,
+    paymentNumber: payment.paymentNumber,
+    paymentAmount: Number(payment.amount),
+    accountPayable: first?.accountPayable ?? null,
+    accountPayableId: first?.accountPayableId ?? null,
+    payments: enriched,
+  };
+}
+
+   /**
+   * Revierte el `Payment` de una liquidación de CxC o CxP (una o varias
+   * obligaciones vía `payment_allocations`):
+   *  - Restaura `paidAmount` / `balanceAmount` / `status` de cada obligación.
+   *  - Sincroniza el estado de la factura origen (CxC).
+   *  - Cancela los vouchers asociados al `Payment`.
+   *  - Elimina las allocations y el `Payment`.
+   */
+  private async revertLinkedPayment(
+  companyId: number,
+  payment: Payment,
+  manager: EntityManager,
+): Promise<void> {
+  await this.revertPaymentObligation(companyId, payment, manager);
+  await this.cancelPaymentVouchers(companyId, payment, manager);
+  // Eliminar allocations antes de borrar el pago (FK con ON DELETE CASCADE,
+  // pero lo hacemos explícito para asegurar consistencia si el motor no la aplica).
+  await manager.getRepository(PaymentAllocation).delete({ paymentId: payment.id });
+  await manager.getRepository(Payment).remove(payment);
+}
 
   private async cancelPaymentVouchers(
     companyId: number,
@@ -2548,56 +2670,14 @@ export class FinanceService {
    * restaura `paidAmount` / `balanceAmount` / `status` y, para CxC,
    * sincroniza el estado de la factura origen.
    */
-  private async revertPaymentObligation(
+      private async revertPaymentObligation(
     companyId: number,
     payment: Payment,
     manager: EntityManager,
   ): Promise<void> {
-    const amount = Number(payment.amount);
-    if (payment.accountReceivableId) {
-      const arRepo = manager.getRepository(AccountReceivable);
-      const ar = await arRepo.findOne({
-        where: { id: payment.accountReceivableId, companyId },
-      });
-      if (ar) {
-        ar.paidAmount = Math.max(
-          0,
-          Math.round((Number(ar.paidAmount) - amount) * 100) / 100,
-        );
-        ar.balanceAmount =
-          Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
-        ar.status = (
-          ar.balanceAmount <= 0.009
-            ? 'paid'
-            : Number(ar.paidAmount) > 0
-              ? 'partial'
-              : 'pending'
-        ) as any;
-        await arRepo.save(ar);
-        await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
-      }
-    }
-    if (payment.accountPayableId) {
-      const apRepo = manager.getRepository(AccountPayable);
-      const ap = await apRepo.findOne({
-        where: { id: payment.accountPayableId, companyId },
-      });
-      if (ap) {
-        ap.paidAmount = Math.max(
-          0,
-          Math.round((Number(ap.paidAmount) - amount) * 100) / 100,
-        );
-        ap.balanceAmount =
-          Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
-        ap.status = (
-          ap.balanceAmount <= 0.009
-            ? 'paid'
-            : Number(ap.paidAmount) > 0
-              ? 'partial'
-              : 'pending'
-        ) as any;
-        await apRepo.save(ap);
-      }
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    for (const a of allocs) {
+      await this.revertObligationPortion(companyId, a, manager);
     }
   }
 
@@ -2605,56 +2685,14 @@ export class FinanceService {
    * Re-aplica la obligación (CxC o CxP) de un `Payment` restaurado: es la
    * operación inversa de {@link revertPaymentObligation}.
    */
-  private async applyPaymentObligation(
+    private async applyPaymentObligation(
     companyId: number,
     payment: Payment,
     manager: EntityManager,
   ): Promise<void> {
-    const amount = Number(payment.amount);
-    if (payment.accountReceivableId) {
-      const arRepo = manager.getRepository(AccountReceivable);
-      const ar = await arRepo.findOne({
-        where: { id: payment.accountReceivableId, companyId },
-      });
-      if (ar) {
-        ar.paidAmount =
-          Math.round((Number(ar.paidAmount) + amount) * 100) / 100;
-        ar.balanceAmount =
-          Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
-        ar.lastPaymentDate = payment.paymentDate;
-        ar.lastPaymentAmount = amount;
-        ar.status = (
-          ar.balanceAmount <= 0.009
-            ? 'paid'
-            : Number(ar.paidAmount) > 0
-              ? 'partial'
-              : 'pending'
-        ) as any;
-        await arRepo.save(ar);
-        await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
-      }
-    }
-    if (payment.accountPayableId) {
-      const apRepo = manager.getRepository(AccountPayable);
-      const ap = await apRepo.findOne({
-        where: { id: payment.accountPayableId, companyId },
-      });
-      if (ap) {
-        ap.paidAmount =
-          Math.round((Number(ap.paidAmount) + amount) * 100) / 100;
-        ap.balanceAmount =
-          Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
-        ap.lastPaymentDate = payment.paymentDate;
-        ap.lastPaymentAmount = amount;
-        ap.status = (
-          ap.balanceAmount <= 0.009
-            ? 'paid'
-            : Number(ap.paidAmount) > 0
-              ? 'partial'
-              : 'pending'
-        ) as any;
-        await apRepo.save(ap);
-      }
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    for (const a of allocs) {
+      await this.applyObligationPortion(companyId, payment, a, manager);
     }
   }
 
@@ -2694,7 +2732,7 @@ export class FinanceService {
       : !!String(cm.counterpartAccount ?? '').trim();
   }
 
-  private async regenerateReceivablePaymentVoucher(
+    private async regenerateReceivablePaymentVoucher(
     companyId: number,
     payment: Payment,
     manager: EntityManager,
@@ -2705,6 +2743,30 @@ export class FinanceService {
           where: { id: payment.accountReceivableId, companyId },
         })
       : null;
+
+    // Líneas de contrapartida por cada obligación del pago (multi-liquidación).
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    const counterpartAllocations: NonNullable<PaymentVoucherExtras['counterpartAllocations']> = [];
+    for (const a of allocs) {
+      if (!a.accountReceivableId) continue;
+      const arAlloc = await manager.getRepository(AccountReceivable).findOne({
+        where: { id: a.accountReceivableId, companyId },
+      });
+      if (!arAlloc) continue;
+      let subName: string | undefined;
+      if (arAlloc.receivableSubaccount) {
+        const sub = await manager.getRepository(Account).findOneBy({ companyId, code: arAlloc.receivableSubaccount });
+        subName = sub?.name;
+      }
+      counterpartAllocations.push({
+        accountCode: arAlloc.thirdPartyType === 'worker' ? '334' : '135',
+        subaccountCode: arAlloc.receivableSubaccount || null,
+        subaccountName: subName,
+        amount: Number(a.amount),
+        reference: this.receivableReference(arAlloc),
+      });
+    }
+
     const extras = await this.paymentCashSettlementExtras(companyId, payment, manager, cashMovement);
     await this.cancelPaymentVouchers(companyId, payment, manager);
     await this.createPaymentVoucher(
@@ -2723,7 +2785,7 @@ export class FinanceService {
         performedBy: 'Sistema',
       },
       manager,
-      extras,
+      { ...extras, ...(counterpartAllocations.length ? { counterpartAllocations } : {}) },
     );
   }
 
@@ -2746,64 +2808,62 @@ export class FinanceService {
 
   /**
    * Ajusta el monto del `Payment` existente (misma CxP) cuando el usuario solo
-   * cambió el importe del comprobante, sin tocar la obligación vinculada.
+   * cambió el importe del comprobante, sin tocar las obligaciones vinculadas.
    */
-   private async updateLinkedPayablePaymentAmount(
+    private async updateLinkedPayablePaymentAmount(
     companyId: number,
     payment: Payment,
     tx: BankTransaction,
     manager: EntityManager,
   ): Promise<void> {
-    const apRepo = manager.getRepository(AccountPayable);
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    const ids = allocs.map((a) => a.accountPayableId).filter((x): x is string => !!x);
+    if (!ids.length) return;
+
     const paymentRepo = manager.getRepository(Payment);
-
-    const ap = await apRepo.findOne({
-      where: { id: payment.accountPayableId!, companyId },
-    });
-    if (!ap) return;
-
-    const oldAmount = Number(payment.amount);
+    const allocRepo = manager.getRepository(PaymentAllocation);
     const newAmount = Number(tx.amount);
-    const delta = newAmount - oldAmount;
 
-    const projectedBalance = Number(ap.balanceAmount) - delta;
-    if (projectedBalance < -0.01) {
-      throw new BadRequestException(
-        `El nuevo monto (${newAmount.toFixed(2)}) excede el saldo disponible ` +
-          `de la CxP ${ap.apNumber} (${Number(ap.balanceAmount).toFixed(2)})`,
+    // Revertir porciones actuales y recomputar el reparto con el nuevo total
+    // sobre las mismas obligaciones y en el mismo orden.
+    await this.revertPaymentObligation(companyId, payment, manager);
+    const newAllocs = await this.resolveObligationAllocations(
+      companyId, undefined, ids, newAmount, manager,
+    );
+    await allocRepo.delete({ paymentId: payment.id, companyId });
+    for (const a of newAllocs) {
+      await allocRepo.save(
+        allocRepo.create({
+          paymentId: payment.id,
+          companyId,
+          accountPayableId: a.ap!.id,
+          amount: a.amount,
+        }),
       );
     }
-
-    ap.paidAmount =
-      Math.round((Number(ap.paidAmount) + delta) * 100) / 100;
-    ap.balanceAmount =
-      Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
-    ap.lastPaymentAmount = newAmount;
-    ap.lastPaymentDate = tx.transactionDate;
-    ap.status = (
-      ap.balanceAmount <= 0.009
-        ? 'paid'
-        : Number(ap.paidAmount) > 0
-          ? 'partial'
-          : 'pending'
-    ) as any;
-    await apRepo.save(ap);
-
     payment.amount = newAmount;
     payment.paymentDate = tx.transactionDate;
     await paymentRepo.save(payment);
+    for (const a of newAllocs) {
+      await this.applyObligationPortion(
+        companyId,
+        payment,
+        { accountPayableId: a.ap!.id, amount: a.amount },
+        manager,
+      );
+    }
 
     this.logger.log(
       `Payment ${payment.paymentNumber} actualizado a $${newAmount.toFixed(2)} ` +
-        `(CxP ${ap.apNumber}) desde comprobante ${tx.transactionNumber}`,
+        `(${ids.length} CxP) desde comprobante ${tx.transactionNumber}`,
     );
-  }
+  } 
 
   /**
    * Anula el voucher vigente de un pago de CxP y genera uno nuevo con los
    * datos actuales del `Payment` (banco vinculado, importe y fecha).
    */
-  private async regeneratePayablePaymentVoucher(
+    private async regeneratePayablePaymentVoucher(
     companyId: number,
     payment: Payment,
     manager: EntityManager,
@@ -2814,6 +2874,23 @@ export class FinanceService {
           where: { id: payment.accountPayableId, companyId },
         })
       : null;
+
+    // Líneas de contrapartida por cada obligación del pago (multi-liquidación).
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    const counterpartAllocations: NonNullable<PaymentVoucherExtras['counterpartAllocations']> = [];
+    for (const a of allocs) {
+      if (!a.accountPayableId) continue;
+      const apAlloc = await manager.getRepository(AccountPayable).findOne({
+        where: { id: a.accountPayableId, companyId },
+      });
+      if (!apAlloc) continue;
+      counterpartAllocations.push({
+        accountCode: apAlloc.accountCode || undefined,
+        amount: Number(a.amount),
+        reference: apAlloc.supplierNit || apAlloc.supplierName,
+      });
+    }
+
     const extras = await this.paymentCashSettlementExtras(companyId, payment, manager, cashMovement);
     await this.cancelPaymentVouchers(companyId, payment, manager);
     await this.createPaymentVoucher(
@@ -2831,7 +2908,7 @@ export class FinanceService {
         performedBy: 'Sistema',
       },
       manager,
-      extras,
+      { ...extras, ...(counterpartAllocations.length ? { counterpartAllocations } : {}) },
     );
   }
 
@@ -2839,58 +2916,50 @@ export class FinanceService {
    * Ajusta el monto del `Payment` existente (misma CxC) cuando el usuario solo
    * cambió el importe del comprobante, sin tocar la obligación vinculada.
    */
-  private async updateLinkedReceivablePaymentAmount(
+    private async updateLinkedReceivablePaymentAmount(
     companyId: number,
     payment: Payment,
     tx: BankTransaction,
     manager: EntityManager,
   ): Promise<void> {
-    if (!payment.accountReceivableId) return;
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    const ids = allocs.map((a) => a.accountReceivableId).filter((x): x is string => !!x);
+    if (!ids.length) return;
 
-    const arRepo = manager.getRepository(AccountReceivable);
     const paymentRepo = manager.getRepository(Payment);
-
-    const ar = await arRepo.findOne({
-      where: { id: payment.accountReceivableId, companyId },
-    });
-    if (!ar) return;
-
-    const oldAmount = Number(payment.amount);
+    const allocRepo = manager.getRepository(PaymentAllocation);
     const newAmount = Number(tx.amount);
-    const delta = newAmount - oldAmount;
 
-    const projectedBalance = Number(ar.balanceAmount) - delta;
-    if (projectedBalance < -0.01) {
-      throw new BadRequestException(
-        `El nuevo monto (${newAmount.toFixed(2)}) excede el saldo disponible ` +
-          `de la CxC ${ar.arNumber} (${Number(ar.balanceAmount).toFixed(2)})`,
+    await this.revertPaymentObligation(companyId, payment, manager);
+    const newAllocs = await this.resolveObligationAllocations(
+      companyId, ids, undefined, newAmount, manager,
+    );
+    await allocRepo.delete({ paymentId: payment.id, companyId });
+    for (const a of newAllocs) {
+      await allocRepo.save(
+        allocRepo.create({
+          paymentId: payment.id,
+          companyId,
+          accountReceivableId: a.ar!.id,
+          amount: a.amount,
+        }),
       );
     }
-
-    ar.paidAmount =
-      Math.round((Number(ar.paidAmount) + delta) * 100) / 100;
-    ar.balanceAmount =
-      Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
-    ar.lastPaymentAmount = newAmount;
-    ar.lastPaymentDate = tx.transactionDate;
-    ar.status = (
-      ar.balanceAmount <= 0.009
-        ? 'paid'
-        : Number(ar.paidAmount) > 0
-          ? 'partial'
-          : 'pending'
-    ) as any;
-    await arRepo.save(ar);
-
-    await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
-
     payment.amount = newAmount;
     payment.paymentDate = tx.transactionDate;
     await paymentRepo.save(payment);
+    for (const a of newAllocs) {
+      await this.applyObligationPortion(
+        companyId,
+        payment,
+        { accountReceivableId: a.ar!.id, amount: a.amount },
+        manager,
+      );
+    }
 
     this.logger.log(
       `Payment ${payment.paymentNumber} actualizado a $${newAmount.toFixed(2)} ` +
-        `(CxC ${ar.arNumber}) desde comprobante ${tx.transactionNumber}`,
+        `(${ids.length} CxC) desde comprobante ${tx.transactionNumber}`,
     );
   }
 
@@ -2958,8 +3027,7 @@ export class FinanceService {
    *   lo aplica en el nuevo y actualiza `Payment.bankAccountId` si había
    *   un Payment vinculado.
    * - Si cambia el monto con la misma CxC, ajusta `paidAmount`/`balanceAmount`.
-   * - Si cambia/quita la CxC, revierte el `Payment` anterior y, si hay nueva,
-   *   crea la liquidación.
+   * - Si cambian/quitan las CxC/CxP vinculadas, revierte el `Payment` anterior y, si hay nuevas, crea la liquidación.
    *
    * Todo dentro de una transacción de BD.
    */
@@ -3311,106 +3379,150 @@ export class FinanceService {
       }
 
       let voucherAlreadyFresh = false;
+      let paymentAmountAdjusted = false;
 
       // Sincronizar Payment/CxC si el cliente manipuló la obligación de cobro.
-      if (data.accountReceivableId !== undefined) {
-        const paymentRepo = manager.getRepository(Payment);
-        const existingPayment = await paymentRepo.findOne({
-          where: {
-            companyId,
-            referenceNumber: savedTx.transactionNumber,
-            paymentType: 'receivable' as any,
-          },
-        });
+      // Sincronizar Payment/CxC cuando el cliente manipuló la(s) obligación(es).
+// Regla: `undefined` = no tocar; `[]`/`null` = quitar vínculo.
+if (
+  data.accountReceivableId !== undefined ||
+  data.accountReceivableIds !== undefined
+) {
+  const newArIds: string[] = Array.isArray(data.accountReceivableIds)
+    ? data.accountReceivableIds.filter((x: any): x is string => !!x)
+    : data.accountReceivableId
+      ? [data.accountReceivableId]
+      : [];
 
-        const newArId = data.accountReceivableId || null;
-        const currentArId = existingPayment?.accountReceivableId || null;
+  const paymentRepo = manager.getRepository(Payment);
+  const existingPayment = await paymentRepo.findOne({
+    where: {
+      companyId,
+      referenceNumber: savedTx.transactionNumber,
+      paymentType: 'receivable' as any,
+    },
+  });
 
-        if (existingPayment && currentArId !== newArId) {
-          await this.revertLinkedReceivablePayment(companyId, existingPayment, manager);
-        }
+  const currentArIds = existingPayment
+    ? await this.getPaymentArIds(companyId, existingPayment, manager)
+    : [];
 
-        if (newArId) {
-          const stillExisting = await paymentRepo.findOne({
-            where: {
-              companyId,
-              referenceNumber: savedTx.transactionNumber,
-              paymentType: 'receivable' as any,
-            },
-          });
+  const sameSet = this.sameIdSet(currentArIds, newArIds);
 
-          if (stillExisting) {
+  if (existingPayment && !sameSet) {
+    await this.revertLinkedPayment(companyId, existingPayment, manager);
+  }
+
+  if (newArIds.length) {
+    const stillExisting = await paymentRepo.findOne({
+      where: {
+        companyId,
+        referenceNumber: savedTx.transactionNumber,
+        paymentType: 'receivable' as any,
+      },
+    });
+
+    if (stillExisting) {
+      // Mismas obligaciones: solo ajustar el importe.
             if (Number(stillExisting.amount) !== Number(savedTx.amount)) {
-              await this.updateLinkedReceivablePaymentAmount(
-                companyId,
-                stillExisting,
-                savedTx,
-                manager,
-              );
-            }
-          } else {
-            await this.settleReceivableFromBankTransaction(companyId, savedTx, data, manager);
-            voucherAlreadyFresh = true;
-          }
-        }
+        await this.updateLinkedReceivablePaymentAmount(
+          companyId,
+          stillExisting,
+          savedTx,
+          manager,
+        );
+        paymentAmountAdjusted = true;
       }
+    } else {
+      await this.settleReceivableFromBankTransaction(
+        companyId,
+        savedTx,
+        { ...data, accountReceivableIds: newArIds, accountReceivableId: undefined },
+        manager,
+      );
+      voucherAlreadyFresh = true;
+    }
+  }
+}
 
-      // Sincronizar Payment/CxP si el cliente manipuló la obligación de pago
-      // (concepto 21 en egresos, equivalente al 20 en ingresos).
-      if (data.accountPayableId !== undefined) {
-        const paymentRepo = manager.getRepository(Payment);
-        const existingPayment = await paymentRepo.findOne({
-          where: {
-            companyId,
-            referenceNumber: savedTx.transactionNumber,
-            paymentType: 'payable' as any,
-          },
-        });
+      // Sincronizar Payment/CxP (concepto 21 en egresos).
+if (
+  data.accountPayableId !== undefined ||
+  data.accountPayableIds !== undefined
+) {
+  const newApIds: string[] = Array.isArray(data.accountPayableIds)
+    ? data.accountPayableIds.filter((x: any): x is string => !!x)
+    : data.accountPayableId
+      ? [data.accountPayableId]
+      : [];
 
-        const newApId = data.accountPayableId || null;
-        const currentApId = existingPayment?.accountPayableId || null;
+  const paymentRepo = manager.getRepository(Payment);
+  const existingPayment = await paymentRepo.findOne({
+    where: {
+      companyId,
+      referenceNumber: savedTx.transactionNumber,
+      paymentType: 'payable' as any,
+    },
+  });
 
-        if (existingPayment && currentApId !== newApId) {
-          await this.revertLinkedReceivablePayment(companyId, existingPayment, manager);
-        }
+  const currentApIds = existingPayment
+    ? await this.getPaymentApIds(companyId, existingPayment, manager)
+    : [];
 
-        if (newApId) {
-          const stillExisting = await paymentRepo.findOne({
-            where: {
-              companyId,
-              referenceNumber: savedTx.transactionNumber,
-              paymentType: 'payable' as any,
-            },
-          });
+  const sameSet = this.sameIdSet(currentApIds, newApIds);
 
-          if (stillExisting) {
-            if (Number(stillExisting.amount) !== Number(savedTx.amount)) {
-              await this.updateLinkedPayablePaymentAmount(
-                companyId,
-                stillExisting,
-                savedTx,
-                manager,
-              );
-            }
-          } else {
-            await this.settlePayableFromBankTransaction(companyId, savedTx, data, manager);
-            voucherAlreadyFresh = true;
-          }
-        }
+  if (existingPayment && !sameSet) {
+    // Bug B3.3 corregido: antes llamaba revertLinkedReceivablePayment.
+    await this.revertLinkedPayment(companyId, existingPayment, manager);
+  }
+
+  if (newApIds.length) {
+    const stillExisting = await paymentRepo.findOne({
+      where: {
+        companyId,
+        referenceNumber: savedTx.transactionNumber,
+        paymentType: 'payable' as any,
+      },
+    });
+
+        if (stillExisting) {
+      if (Number(stillExisting.amount) !== Number(savedTx.amount)) {
+        await this.updateLinkedPayablePaymentAmount(
+          companyId,
+          stillExisting,
+          savedTx,
+          manager,
+        );
+        paymentAmountAdjusted = true;
       }
+    } else {
+      await this.settlePayableFromBankTransaction(
+        companyId,
+        savedTx,
+        { ...data, accountPayableIds: newApIds, accountPayableId: undefined },
+        manager,
+      );
+      voucherAlreadyFresh = true;
+    }
+  }
+  }
 
-      if (!voucherAlreadyFresh && (bankChanged || newSigned !== oldSigned)) {
-        const currentPayment = await manager.getRepository(Payment).findOne({
+      // Si solo cambió el importe del comprobante (mismas obligaciones), el
+      // Payment se ajustó sin recrear su voucher: regenerarlo para que cuadre.
+      if (paymentAmountAdjusted) {
+        const linkedPayment = await manager.getRepository(Payment).findOne({
           where: {
             companyId,
             referenceNumber: savedTx.transactionNumber,
             paymentMethod: 'bank_transfer' as any,
           },
         });
-        if (currentPayment?.accountReceivableId) {
-          await this.regenerateReceivablePaymentVoucher(companyId, currentPayment, manager);
-        } else if (currentPayment?.accountPayableId) {
-          await this.regeneratePayablePaymentVoucher(companyId, currentPayment, manager);
+        if (linkedPayment && linkedPayment.status !== 'cancelled') {
+          if (linkedPayment.accountPayableId || linkedPayment.paymentType === 'payable') {
+            await this.regeneratePayablePaymentVoucher(companyId, linkedPayment, manager);
+          } else {
+            await this.regenerateReceivablePaymentVoucher(companyId, linkedPayment, manager);
+          }
         }
       }
 
@@ -4262,11 +4374,187 @@ export class FinanceService {
   async findOnePayment(companyId: number, id: string) {
     const payment = await this.paymentRepo.findOne({
       where: { id, companyId },
-      relations: ['bankAccount', 'accountReceivable', 'accountPayable'],
+      relations: ['bankAccount', 'accountReceivable', 'accountPayable', 'allocations', 'allocations.accountReceivable', 'allocations.accountPayable'],
     });
     if (!payment) throw new NotFoundException(`Pago ${id} no encontrado`);
     return payment;
   }
+
+/**
+ * Reparte `amount` entre las obligaciones en el orden recibido:
+ * cada una recibe min(saldoRestante, balanceAmount). Falla si el
+ * monto excede la suma de saldos o si alguna ya está saldada.
+ */
+private async resolveObligationAllocations(
+  companyId: number,
+  receivableIds: string[] | undefined,
+  payableIds: string[] | undefined,
+  amount: number,
+  manager: EntityManager,
+): Promise<{ ar?: AccountReceivable; ap?: AccountPayable; amount: number }[]> {
+  const isReceivable = !!receivableIds?.length;
+  const ids = [...new Set(isReceivable ? receivableIds! : payableIds || [])];
+  if (!ids.length) return [];
+
+  const repo = isReceivable
+    ? manager.getRepository(AccountReceivable)
+    : manager.getRepository(AccountPayable);
+  const obligations = await repo.find({ where: { id: In(ids), companyId } as any });
+  const byId = new Map<string, any>(obligations.map((o: any) => [o.id, o] as [string, any]));
+
+   // Mismo tercero en todas (el frontend ya filtra por nombre; se valida igual).
+  const partyOf = (o: any) => isReceivable ? o.customerName : o.supplierName;
+  const firstOb: any = byId.get(ids[0]);
+  const party = firstOb ? String(partyOf(firstOb) || '').trim().toLowerCase() : '';
+
+  const allocations: { ar?: AccountReceivable; ap?: AccountPayable; amount: number }[] = [];
+  let remaining = amount;
+  for (const id of ids) {
+    const ob: any = byId.get(id);
+    if (!ob) throw new NotFoundException(`Obligación ${id} no encontrada`);
+    if (String(partyOf(ob) || '').trim().toLowerCase() !== party) {
+      throw new BadRequestException('Las obligaciones deben pertenecer al mismo cliente/proveedor');
+    }
+    const settled = isReceivable
+      ? ['paid', 'written_off', 'cancelled']
+      : ['paid', 'cancelled'];
+    if (settled.includes(ob.status)) {
+      const num = ob.arNumber || ob.apNumber;
+      throw new BadRequestException(`La obligación ${num} ya está ${ob.status}`);
+    }
+    const portion = Math.min(remaining, Number(ob.balanceAmount));
+    if (portion <= 0.009) continue;
+    allocations.push({ ...(isReceivable ? { ar: ob } : { ap: ob }), amount: Math.round(portion * 100) / 100 });
+    remaining = Math.round((remaining - portion) * 100) / 100;
+    if (remaining <= 0.009) break;
+  }
+    if (remaining > 0.01) {
+    throw new BadRequestException(
+      `El importe (${amount.toFixed(2)}) excede el saldo total de las obligaciones seleccionadas`,
+    );
+  }
+  if (!allocations.length) {
+    throw new BadRequestException('Las obligaciones seleccionadas no tienen saldo pendiente');
+  }
+  return allocations;
+}
+  /** Allocations de un pago; fallback al campo simple para pagos antiguos. */
+  private async loadPaymentAllocations(
+    companyId: number,
+    payment: Payment,
+    manager: EntityManager,
+  ): Promise<PaymentAllocation[]> {
+    const allocs = await manager.getRepository(PaymentAllocation).find({
+      where: { paymentId: payment.id, companyId },
+      order: { createdAt: 'ASC' },
+    });
+    if (allocs.length) return allocs;
+    if (!payment.accountReceivableId && !payment.accountPayableId) return [];
+    return [
+      {
+        accountReceivableId: payment.accountReceivableId,
+        accountPayableId: payment.accountPayableId,
+        amount: Number(payment.amount),
+      } as PaymentAllocation,
+    ];
+  }
+
+  /** Suma `portion` a la obligación de una allocation (sentido aplicar). */
+  private async applyObligationPortion(
+    companyId: number,
+    payment: Payment,
+    alloc: { accountReceivableId?: string | null; accountPayableId?: string | null; amount: number },
+    manager: EntityManager,
+  ): Promise<void> {
+    const portion = Number(alloc.amount);
+    if (alloc.accountReceivableId) {
+      const arRepo = manager.getRepository(AccountReceivable);
+      const ar = await arRepo.findOne({ where: { id: alloc.accountReceivableId, companyId } });
+      if (ar) {
+        ar.paidAmount = Math.round((Number(ar.paidAmount) + portion) * 100) / 100;
+        ar.balanceAmount = Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
+        ar.lastPaymentDate = payment.paymentDate;
+        ar.lastPaymentAmount = portion;
+        ar.status = (ar.balanceAmount <= 0.009 ? 'paid' : Number(ar.paidAmount) > 0 ? 'partial' : 'pending') as any;
+        await arRepo.save(ar);
+        await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
+      }
+    }
+    if (alloc.accountPayableId) {
+      const apRepo = manager.getRepository(AccountPayable);
+      const ap = await apRepo.findOne({ where: { id: alloc.accountPayableId, companyId } });
+      if (ap) {
+        ap.paidAmount = Math.round((Number(ap.paidAmount) + portion) * 100) / 100;
+        ap.balanceAmount = Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
+        ap.lastPaymentDate = payment.paymentDate;
+        ap.lastPaymentAmount = portion;
+        ap.status = (ap.balanceAmount <= 0.009 ? 'paid' : Number(ap.paidAmount) > 0 ? 'partial' : 'pending') as any;
+        await apRepo.save(ap);
+      }
+    }
+  }
+
+  /** Resta `portion` de la obligación de una allocation (sentido revertir). */
+  private async revertObligationPortion(
+    companyId: number,
+    alloc: { accountReceivableId?: string | null; accountPayableId?: string | null; amount: number },
+    manager: EntityManager,
+  ): Promise<void> {
+    const portion = Number(alloc.amount);
+    if (alloc.accountReceivableId) {
+      const arRepo = manager.getRepository(AccountReceivable);
+      const ar = await arRepo.findOne({ where: { id: alloc.accountReceivableId, companyId } });
+      if (ar) {
+        ar.paidAmount = Math.max(0, Math.round((Number(ar.paidAmount) - portion) * 100) / 100);
+        ar.balanceAmount = Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
+        ar.status = (ar.balanceAmount <= 0.009 ? 'paid' : Number(ar.paidAmount) > 0 ? 'partial' : 'pending') as any;
+        await arRepo.save(ar);
+        await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
+      }
+    }
+    if (alloc.accountPayableId) {
+      const apRepo = manager.getRepository(AccountPayable);
+      const ap = await apRepo.findOne({ where: { id: alloc.accountPayableId, companyId } });
+      if (ap) {
+        ap.paidAmount = Math.max(0, Math.round((Number(ap.paidAmount) - portion) * 100) / 100);
+        ap.balanceAmount = Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
+        ap.status = (ap.balanceAmount <= 0.009 ? 'paid' : Number(ap.paidAmount) > 0 ? 'partial' : 'pending') as any;
+        await apRepo.save(ap);
+      }
+    }
+  }
+
+ /** IDs de CxC cubiertos por un pago (allocations o fallback al campo simple). */
+private async getPaymentArIds(
+  companyId: number,
+  payment: Payment,
+  manager: EntityManager,
+): Promise<string[]> {
+  const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+  return allocs
+    .map((a) => a.accountReceivableId)
+    .filter((x): x is string => !!x);
+}
+
+/** IDs de CxP cubiertos por un pago (allocations o fallback al campo simple). */
+private async getPaymentApIds(
+  companyId: number,
+  payment: Payment,
+  manager: EntityManager,
+): Promise<string[]> {
+  const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+  return allocs
+    .map((a) => a.accountPayableId)
+    .filter((x): x is string => !!x);
+}
+
+/** Compara dos conjuntos de IDs ignorando orden y duplicados. */
+private sameIdSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setB = new Set(b);
+  return a.every((x) => setB.has(x));
+}
+
 
   /**
    * `voucherExtras` y `cashFields` solo los pasan flujos internos (Caja):
@@ -4285,70 +4573,61 @@ export class FinanceService {
 
     let counterpartAccount: string | undefined;
     let counterpartReference: string | undefined;
-    let receivableSubaccount: string | undefined;
-    let receivableSubaccountName: string | undefined;
+    
 
     const result = await this.dataSource.transaction(async (manager) => {
-    const arRepo = manager.getRepository(AccountReceivable);
-    const apRepo = manager.getRepository(AccountPayable);
+    
 
-    if (data.accountReceivableId) {
-      const ar = await arRepo.findOne({
-        where: { id: data.accountReceivableId, companyId },
-      });
-      if (!ar) {
-        throw new NotFoundException(
-          `CxC ${data.accountReceivableId} no encontrada`,
-        );
-      }
-      if (['paid', 'written_off'].includes(ar.status)) {
-        throw new BadRequestException(
-          `La cuenta por cobrar ${ar.arNumber} ya está ${ar.status === 'paid' ? 'cobrada' : 'dada de baja'}`,
-        );
-      }
-      if (amount - Number(ar.balanceAmount) > 0.01) {
-        throw new BadRequestException(
-          `El cobro (${amount.toFixed(2)}) excede el saldo pendiente de la CxC ${ar.arNumber} ` +
-            `(${Number(ar.balanceAmount).toFixed(2)}). Registre un anticipo si corresponde.`,
-        );
-      }
-      counterpartReference = ar.customerNit || ar.customerId || ar.customerName;
-      // CxC de trabajador: la liquidación acredita la 334 con su subcuenta,
-      // no la 135 (simetría con el comprobante de reconocimiento).
-      if (ar.thirdPartyType === 'worker') {
-        counterpartAccount = '334';
-        receivableSubaccount = ar.receivableSubaccount || undefined;
-        if (receivableSubaccount) {
-          const sub = await manager.getRepository(Account).findOneBy({
-            companyId, code: receivableSubaccount,
-          });
-          receivableSubaccountName = sub?.name;
+    // Normalizar entrada: ID simple o array de IDs (multi-liquidación).
+    const arIds = Array.isArray(data.accountReceivableIds) && data.accountReceivableIds.length
+      ? data.accountReceivableIds
+      : data.accountReceivableId ? [data.accountReceivableId] : undefined;
+    const apIds = Array.isArray(data.accountPayableIds) && data.accountPayableIds.length
+      ? data.accountPayableIds
+      : data.accountPayableId ? [data.accountPayableId] : undefined;
+
+    const allocations = await this.resolveObligationAllocations(
+      companyId, arIds, apIds, amount, manager,
+    );
+
+    // La primera obligación define la referencia/contrapartida general del pago.
+    const firstAr = allocations.find((a) => a.ar)?.ar;
+    const firstAp = allocations.find((a) => a.ap)?.ap;
+    const counterpartAllocations: NonNullable<PaymentVoucherExtras['counterpartAllocations']> = [];
+
+    for (const a of allocations) {
+      if (a.ar) {
+        const ar = a.ar;
+        counterpartReference = counterpartReference || ar.customerNit || ar.customerId || ar.customerName;
+        let subCode: string | null = null;
+        let subName: string | undefined;
+        subCode = ar.receivableSubaccount || null;
+        if (subCode) {
+          const sub = await manager.getRepository(Account).findOneBy({ companyId, code: subCode });
+          subName = sub?.name;
         }
+        // CxC de trabajador: acredita la 334 con su subcuenta (no la 135).
+        if (ar.thirdPartyType === 'worker') {
+          counterpartAccount = counterpartAccount || '334';
+        }
+        counterpartAllocations.push({
+          accountCode: ar.thirdPartyType === 'worker' ? '334' : '135',
+          subaccountCode: subCode,
+          subaccountName: subName,
+          amount: a.amount,
+          reference: this.receivableReference(ar),
+        });
       }
-    }
-
-    if (data.accountPayableId) {
-      const ap = await apRepo.findOne({
-        where: { id: data.accountPayableId, companyId },
-      });
-      if (!ap) {
-        throw new NotFoundException(
-          `CxP ${data.accountPayableId} no encontrada`,
-        );
+      if (a.ap) {
+        const ap = a.ap;
+        counterpartAccount = ap.accountCode || counterpartAccount;
+        counterpartReference = counterpartReference || ap.supplierNit || ap.supplierName;
+        counterpartAllocations.push({
+          accountCode: ap.accountCode || undefined,
+          amount: a.amount,
+          reference: ap.supplierNit || ap.supplierName,
+        });
       }
-      if (['paid', 'cancelled'].includes(ap.status)) {
-        throw new BadRequestException(
-          `La cuenta por pagar ${ap.apNumber} ya está ${ap.status === 'paid' ? 'saldada' : 'anulada'}`,
-        );
-      }
-      if (amount - Number(ap.balanceAmount) > 0.01) {
-        throw new BadRequestException(
-          `El pago (${amount.toFixed(2)}) excede el saldo pendiente de la CxP ${ap.apNumber} ` +
-            `(${Number(ap.balanceAmount).toFixed(2)}).`,
-        );
-      }
-      counterpartAccount = ap.accountCode || undefined;
-      counterpartReference = ap.supplierNit || ap.supplierName;
     }
 
     const paymentNumber = await this.sequenceService.nextFormatted(
@@ -4357,40 +4636,39 @@ export class FinanceService {
       'PAG',
       { manager },
     );
-    const paymentData: Partial<Payment> = {
+        const paymentData: Partial<Payment> = {
       ...pick(data, PAYMENT_FIELDS),
       companyId,
       paymentNumber,
       status: 'completed',
     } as Partial<Payment>;
+    // Compat: el FK simple apunta a la primera obligación (los arrays no están en PAYMENT_FIELDS).
+    if (firstAr) paymentData.accountReceivableId = firstAr.id;
+    if (firstAp) paymentData.accountPayableId = firstAp.id;
     const paymentRepo = manager.getRepository(Payment);
     const payment = paymentRepo.create(paymentData as Payment);
     const saved = await paymentRepo.save(payment);
 
-    if (data.accountReceivableId) {
-      const ar = await arRepo.findOne({ where: { id: data.accountReceivableId, companyId } });
-      if (ar) {
-        ar.paidAmount = Math.round((Number(ar.paidAmount) + amount) * 100) / 100;
-        ar.balanceAmount =
-          Math.round((Number(ar.originalAmount) - Number(ar.paidAmount)) * 100) / 100;
-        ar.lastPaymentDate = data.paymentDate;
-        ar.lastPaymentAmount = amount;
-        ar.status = ar.balanceAmount <= 0.009 ? 'paid' : 'partial';
-        await arRepo.save(ar);
-
-        await this.syncInvoiceStatusFromReceivable(companyId, ar, manager);
-      }
-    }
-    if (data.accountPayableId) {
-      const ap = await apRepo.findOne({ where: { id: data.accountPayableId, companyId } });
-      if (ap) {
-        ap.paidAmount = Math.round((Number(ap.paidAmount) + amount) * 100) / 100;
-        ap.balanceAmount =
-          Math.round((Number(ap.originalAmount) - Number(ap.paidAmount)) * 100) / 100;
-        ap.lastPaymentDate = data.paymentDate;
-        ap.lastPaymentAmount = amount;
-        ap.status = ap.balanceAmount <= 0.009 ? 'paid' : 'partial';
-        await apRepo.save(ap);
+        // Guardar allocations y aplicar cada porción a su obligación.
+    // Se guardan en serie para que createdAt conserve el orden de selección.
+    if (allocations.length) {
+      const allocRepo = manager.getRepository(PaymentAllocation);
+      for (const a of allocations) {
+        await allocRepo.save(
+          allocRepo.create({
+            paymentId: saved.id,
+            companyId,
+            accountReceivableId: a.ar?.id || null,
+            accountPayableId: a.ap?.id || null,
+            amount: a.amount,
+          }),
+        );
+        await this.applyObligationPortion(
+          companyId,
+          saved,
+          { accountReceivableId: a.ar?.id, accountPayableId: a.ap?.id, amount: a.amount },
+          manager,
+        );
       }
     }
 
@@ -4399,11 +4677,9 @@ export class FinanceService {
       saved,
       { ...data, counterpartAccount, counterpartReference },
       manager,
-      {
+            {
         ...voucherExtras,
-        ...(receivableSubaccount
-          ? { counterpartSubaccount: receivableSubaccount, counterpartSubaccountName: receivableSubaccountName }
-          : {}),
+        ...(counterpartAllocations.length ? { counterpartAllocations } : {}),
       },
     );
 
@@ -4636,7 +4912,7 @@ export class FinanceService {
 
     const lines: any[] = [];
 
-    if (isIncome) {
+        if (isIncome) {
       const receivableAccount =
         extras?.counterpartAccount ||
         data.counterpartAccount ||
@@ -4648,32 +4924,94 @@ export class FinanceService {
         credit: 0,
         description: `Ingreso por ${data.paymentMethod}`,
       });
-      lines.push({
-        accountCode: receivableAccount,
-        debit: 0,
-        credit: amount,
-        description: `Cobro ${payment.paymentNumber} - ${data.description || ''}`,
-        reference: data.counterpartReference || data.counterpartyName || null,
-        ...(extras?.counterpartSubaccount
-          ? { subaccountCode: extras.counterpartSubaccount, subaccountName: extras.counterpartSubaccountName }
-          : {}),
-      });
+      if (extras?.counterpartAllocations?.length) {
+        // Una línea de crédito por grupo cuenta+subcuenta (multi-liquidación).
+        const groups = new Map<string, { accountCode: string; subaccountCode?: string | null; subaccountName?: string | null; amount: number; reference?: string | null }>();
+        for (const ca of extras.counterpartAllocations) {
+          const code = ca.accountCode || receivableAccount;
+          const key = `${code}|${ca.subaccountCode || ''}`;
+          const g = groups.get(key) || {
+            accountCode: code,
+            subaccountCode: ca.subaccountCode,
+            subaccountName: ca.subaccountName,
+            amount: 0,
+            reference: ca.reference,
+          };
+          g.amount = Math.round((g.amount + Number(ca.amount)) * 100) / 100;
+          groups.set(key, g);
+        }
+        for (const g of groups.values()) {
+          const portion = Math.round(Number(g.amount) * rate * 100) / 100;
+          lines.push({
+            accountCode: g.accountCode,
+            debit: 0,
+            credit: portion,
+            description: `Cobro ${payment.paymentNumber} - ${data.description || ''}`,
+            reference: g.reference || data.counterpartReference || data.counterpartyName || null,
+            ...(g.subaccountCode
+              ? { subaccountCode: g.subaccountCode, subaccountName: g.subaccountName }
+              : {}),
+          });
+        }
+      } else {
+        lines.push({
+          accountCode: receivableAccount,
+          debit: 0,
+          credit: amount,
+          description: `Cobro ${payment.paymentNumber} - ${data.description || ''}`,
+          reference: data.counterpartReference || data.counterpartyName || null,
+          ...(extras?.counterpartSubaccount
+            ? { subaccountCode: extras.counterpartSubaccount, subaccountName: extras.counterpartSubaccountName }
+            : {}),
+        });
+      }
     } else {
       const payableAccount =
         extras?.counterpartAccount ||
         data.counterpartAccount ||
         (await this.accountMappingService.getAccountForMapping(companyId, MappingType.PURCHASE_ORDER)) ||
         '410';
-      lines.push({
-        accountCode: payableAccount,
-        debit: amount,
-        credit: 0,
-        description: `Pago ${payment.paymentNumber} - ${data.description || ''}`,
-        reference: data.counterpartReference || data.counterpartyName || null,
-        ...(extras?.counterpartSubaccount
-          ? { subaccountCode: extras.counterpartSubaccount, subaccountName: extras.counterpartSubaccountName }
-          : {}),
-      });
+            if (extras?.counterpartAllocations?.length) {
+        // Una línea de débito por grupo cuenta+subcuenta (multi-liquidación).
+        const groups = new Map<string, { accountCode: string; subaccountCode?: string | null; subaccountName?: string | null; amount: number; reference?: string | null }>();
+        for (const ca of extras.counterpartAllocations) {
+          const code = ca.accountCode || payableAccount;
+          const key = `${code}|${ca.subaccountCode || ''}`;
+          const g = groups.get(key) || {
+            accountCode: code,
+            subaccountCode: ca.subaccountCode,
+            subaccountName: ca.subaccountName,
+            amount: 0,
+            reference: ca.reference,
+          };
+          g.amount = Math.round((g.amount + Number(ca.amount)) * 100) / 100;
+          groups.set(key, g);
+        }
+        for (const g of groups.values()) {
+          const portion = Math.round(Number(g.amount) * rate * 100) / 100;
+          lines.push({
+            accountCode: g.accountCode,
+            debit: portion,
+            credit: 0,
+            description: `Pago ${payment.paymentNumber} - ${data.description || ''}`,
+            reference: g.reference || data.counterpartReference || data.counterpartyName || null,
+            ...(g.subaccountCode
+              ? { subaccountCode: g.subaccountCode, subaccountName: g.subaccountName }
+              : {}),
+          });
+        }
+      } else {
+        lines.push({
+          accountCode: payableAccount,
+          debit: amount,
+          credit: 0,
+          description: `Pago ${payment.paymentNumber} - ${data.description || ''}`,
+          reference: data.counterpartReference || data.counterpartyName || null,
+          ...(extras?.counterpartSubaccount
+            ? { subaccountCode: extras.counterpartSubaccount, subaccountName: extras.counterpartSubaccountName }
+            : {}),
+        });
+      }
       lines.push({
         accountCode: cashAccountCode,
         debit: 0,
@@ -4982,8 +5320,8 @@ export class FinanceService {
   /**
    * Registra un comprobante de caja.
    *
-   * - Liquidación de documentos de cobro / de pago: liquida la CxC o CxP
-   *   elegida con un `Payment` en efectivo (rebaja la obligación y genera el
+   * - Liquidación de documentos de cobro / de pago: liquida las CxC o CxP
+   *   elegidas con un `Payment` en efectivo (rebaja cada obligación y genera el
    *   comprobante contable de cobro/pago, como desde Pagos).
    * - Modelo de depósito en cuenta: el efectivo sale de la caja y entra al
    *   banco elegido en un comprobante Banco - Ingreso (concepto 24), generado
@@ -5050,8 +5388,14 @@ export class FinanceService {
   /** Liquidación de documentos de cobro/pago en efectivo desde Caja. */
   private async settleObligationFromCash(companyId: number, data: any) {
     const isIncome = data.movementType === 'income';
-    const obligationId = isIncome ? data.accountReceivableId : data.accountPayableId;
-    if (!obligationId) {
+        const obligationIds = isIncome
+      ? (Array.isArray(data.accountReceivableIds) && data.accountReceivableIds.length
+          ? data.accountReceivableIds
+          : data.accountReceivableId ? [data.accountReceivableId] : [])
+      : (Array.isArray(data.accountPayableIds) && data.accountPayableIds.length
+          ? data.accountPayableIds
+          : data.accountPayableId ? [data.accountPayableId] : []);
+    if (!obligationIds.length) {
       throw new BadRequestException(
         isIncome ? 'Seleccione la cuenta por cobrar a liquidar' : 'Seleccione la cuenta por pagar a liquidar',
       );
@@ -5081,7 +5425,7 @@ export class FinanceService {
         paymentDate: data.movementDate || new Date().toISOString().split('T')[0],
         description: data.description,
         counterpartyName: data.counterpartyName,
-        ...(isIncome ? { accountReceivableId: obligationId } : { accountPayableId: obligationId }),
+        ...(isIncome ? { accountReceivableIds: obligationIds } : { accountPayableIds: obligationIds }),
         cashRegisterId: cr.id,
         documentType: data.documentType,
         concept: data.concept,
@@ -5568,18 +5912,21 @@ export class FinanceService {
       .execute();
   }
 
-  /** Comprueba que la obligación del pago admita `amount` más (al restaurar o aumentar el cobro/pago). */
-  private async assertObligationCanAbsorb(companyId: number, payment: Payment, amount: number, manager: EntityManager) {
-    const obligation = payment.accountReceivableId
-      ? await manager.getRepository(AccountReceivable).findOne({ where: { id: payment.accountReceivableId, companyId } })
-      : payment.accountPayableId
-        ? await manager.getRepository(AccountPayable).findOne({ where: { id: payment.accountPayableId, companyId } })
-        : null;
-    if (obligation && amount - Number(obligation.balanceAmount) > 0.01) {
-      const number = (obligation as AccountReceivable).arNumber || (obligation as AccountPayable).apNumber;
-      throw new BadRequestException(
-        `El importe (${amount.toFixed(2)}) excede el saldo pendiente de ${number} (${Number(obligation.balanceAmount).toFixed(2)})`,
-      );
+    /** Comprueba que cada obligación del pago admita su porción (al restaurar o aumentar el cobro/pago). */
+  private async assertObligationCanAbsorb(companyId: number, payment: Payment, _amount: number, manager: EntityManager) {
+    const allocs = await this.loadPaymentAllocations(companyId, payment, manager);
+    for (const a of allocs) {
+      const ob = a.accountReceivableId
+        ? await manager.getRepository(AccountReceivable).findOne({ where: { id: a.accountReceivableId, companyId } })
+        : a.accountPayableId
+          ? await manager.getRepository(AccountPayable).findOne({ where: { id: a.accountPayableId, companyId } })
+          : null;
+      if (ob && Number(a.amount) - Number(ob.balanceAmount) > 0.01) {
+        const number = (ob as AccountReceivable).arNumber || (ob as AccountPayable).apNumber;
+        throw new BadRequestException(
+          `El importe (${Number(a.amount).toFixed(2)}) excede el saldo pendiente de ${number} (${Number(ob.balanceAmount).toFixed(2)})`,
+        );
+      }
     }
   }
 
@@ -5812,18 +6159,49 @@ export class FinanceService {
         }
       }
 
-      // Pago vinculado (liquidación o cobro/pago en efectivo desde Pagos).
+      
+            // Pago vinculado (liquidación o cobro/pago en efectivo desde Pagos).
       if (payment && payment.status !== 'cancelled' && (amountChanged || dateChanged || docChanged)) {
         if (settlesObligation && amountChanged) {
+          // Revertir porciones, recomputar el reparto del nuevo total entre
+          // las mismas obligaciones (mismo orden) y reaplicar.
+          const arIds = await this.getPaymentArIds(companyId, payment, manager);
+          const isAr = arIds.length > 0;
+          const ids = isAr ? arIds : await this.getPaymentApIds(companyId, payment, manager);
           await this.revertPaymentObligation(companyId, payment, manager);
-          await this.assertObligationCanAbsorb(companyId, payment, newAmount, manager);
-        }
-        payment.amount = newAmount;
-        payment.paymentDate = dateOnly as any;
-        if (CASH_SETTLEMENT_TYPES.has(cm.documentType || '')) payment.exchangeRate = Number(cm.exchangeRate || 1);
-        await paymentRepo.save(payment);
-        if (settlesObligation && amountChanged) {
-          await this.applyPaymentObligation(companyId, payment, manager);
+          const newAllocs = await this.resolveObligationAllocations(
+            companyId, isAr ? ids : undefined, isAr ? undefined : ids, newAmount, manager,
+          );
+          const allocRepo = manager.getRepository(PaymentAllocation);
+          await allocRepo.delete({ paymentId: payment.id, companyId });
+          for (const a of newAllocs) {
+            await allocRepo.save(
+              allocRepo.create({
+                paymentId: payment.id,
+                companyId,
+                accountReceivableId: a.ar?.id || null,
+                accountPayableId: a.ap?.id || null,
+                amount: a.amount,
+              }),
+            );
+          }
+          payment.amount = newAmount;
+          payment.paymentDate = dateOnly as any;
+          if (CASH_SETTLEMENT_TYPES.has(cm.documentType || '')) payment.exchangeRate = Number(cm.exchangeRate || 1);
+          await paymentRepo.save(payment);
+          for (const a of newAllocs) {
+            await this.applyObligationPortion(
+              companyId,
+              payment,
+              { accountReceivableId: a.ar?.id, accountPayableId: a.ap?.id, amount: a.amount },
+              manager,
+            );
+          }
+        } else {
+          payment.amount = newAmount;
+          payment.paymentDate = dateOnly as any;
+          if (CASH_SETTLEMENT_TYPES.has(cm.documentType || '')) payment.exchangeRate = Number(cm.exchangeRate || 1);
+          await paymentRepo.save(payment);
         }
         if (payment.accountPayableId || payment.paymentType === 'payable') {
           await this.regeneratePayablePaymentVoucher(companyId, payment, manager, cm);
