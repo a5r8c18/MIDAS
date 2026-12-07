@@ -23,12 +23,25 @@ export class MonitoringMiddleware implements NestMiddleware {
       const responseTime = endTime - startTime;
       const isSuccess = res.statusCode >= 200 && res.statusCode < 400;
 
-      // Record metrics
-      monitoringService.recordRequest(responseTime, isSuccess);
+            // Record metrics — req.route.path tiene el patrón (ej: /users/:id),
+      // disponible porque res.end corre después del routing
+      const routePath = (req as Request & { route?: { path?: string } }).route
+        ?.path;
+      monitoringService.recordRequest(
+        req.method,
+        routePath ?? 'unmatched',
+        res.statusCode,
+        responseTime,
+      );
 
       // Log request details
+      const correlationId = (
+        req as Request & { correlationId?: string }
+      ).correlationId;
+
       logger.log(
-        `${req.method} ${req.originalUrl} - ${res.statusCode} - ${responseTime}ms`,
+        `${req.method} ${req.originalUrl} - ${res.statusCode} - ${responseTime}ms` +
+          (correlationId ? ` [${correlationId}]` : ''),
       );
 
       // Call original end

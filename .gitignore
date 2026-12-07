@@ -17,3 +17,6 @@ package-lock.json.*
 .env
 .env.*
 !.env.example
+
+NEXUM_TG_backend/nexum/.npmrc
+monitoring/**/prometheus-*/

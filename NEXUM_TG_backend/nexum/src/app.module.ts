@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -101,6 +101,7 @@ import { BankReconciliation } from './entities/bank-reconciliation.entity';
 import { CashRegister } from './entities/cash-register.entity';
 import { CashMovement } from './entities/cash-movement.entity';
 import { Payroll } from './entities/payroll.entity';
+import { MonitoringModule } from './monitoring/monitoring.module';
 import { PayrollItem } from './entities/payroll-item.entity';
 import { EmployeeContract } from './entities/employee-contract.entity';
 import { Attendance } from './entities/attendance.entity';
@@ -114,6 +115,8 @@ import { FixedAssetArea } from './entities/fixed-asset-area.entity';
 import { LoginAttempt } from './entities/login-attempt.entity';
 import { Subaccount } from './entities/subaccount.entity';
 import { UserMFA } from './entities/user-mfa.entity';
+import { CorrelationIdMiddleware } from './middleware/correlation-id.middleware';
+import { MonitoringMiddleware } from './monitoring/monitoring.middleware';
 import { DocumentSequence } from './entities/document-sequence.entity';
 
 @Module({
@@ -239,6 +242,7 @@ import { DocumentSequence } from './entities/document-sequence.entity';
     HrModule,
     MessagesModule,
     SubscriptionsModule,
+    MonitoringModule,
     ProductsModule,
     PhysicalCountModule,
     MaterialRequestsModule,
@@ -271,4 +275,10 @@ import { DocumentSequence } from './entities/document-sequence.entity';
     },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(CorrelationIdMiddleware, MonitoringMiddleware)
+      .forRoutes('*');
+  }
+}

@@ -7,6 +7,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as os from 'os';
+import * as fs from 'fs';
 import * as process from 'process';
 import { Voucher } from '../entities/voucher.entity';
 import { User } from '../entities/user.entity';
@@ -66,12 +67,27 @@ export interface ApplicationMetrics {
 @Injectable()
 export class MonitoringService implements OnModuleInit {
   private readonly startTime = Date.now();
-  private requestMetrics = {
+    private requestMetrics = {
     total: 0,
     success: 0,
     error: 0,
     responseTimes: [] as number[],
   };
+
+  private static readonly DURATION_BUCKETS_MS = [
+    5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000,
+  ];
+
+  private routeMetrics = new Map<
+    string,
+    {
+      total: number;
+      statusClasses: Record<string, number>;
+      durationSum: number;
+      buckets: number[];
+    }
+  >();
+  private avgQueryTime = 0;
 
   constructor(
     @InjectRepository(Voucher)
@@ -148,8 +164,8 @@ export class MonitoringService implements OnModuleInit {
         cores: os.cpus().length,
       },
       database: {
-        connections: 1, // Simplified - would need connection pool monitoring
-        queryTime: 0, // Would need query timing middleware
+        connections: await this.getDbConnectionCount(),
+        queryTime: this.avgQueryTime,
       },
       requests: {
         total: this.requestMetrics.total,
@@ -220,7 +236,43 @@ export class MonitoringService implements OnModuleInit {
       `# TYPE nexum_health_status gauge`,
       `nexum_health_status ${health.status === 'healthy' ? 1 : health.status === 'degraded' ? 0.5 : 0}`,
     ];
+      // Métricas RED por ruta
+    prometheusMetrics.push(
+      `# HELP nexum_http_requests_total HTTP requests by method, route and status class`,
+      `# TYPE nexum_http_requests_total counter`,
+    );
+    for (const [key, m] of this.routeMetrics) {
+      const sp = key.indexOf(' ');
+      const method = key.slice(0, sp);
+      const route = key.slice(sp + 1).replace(/"/g, '\\"');
+      for (const [cls, n] of Object.entries(m.statusClasses)) {
+        if (n > 0) {
+          prometheusMetrics.push(
+            `nexum_http_requests_total{method="${method}",route="${route}",status_class="${cls}"} ${n}`,
+          );
+        }
+      }
+    }
 
+    prometheusMetrics.push(
+      `# HELP nexum_http_request_duration_ms HTTP request duration histogram`,
+      `# TYPE nexum_http_request_duration_ms histogram`,
+    );
+    for (const [key, m] of this.routeMetrics) {
+      const sp = key.indexOf(' ');
+      const method = key.slice(0, sp);
+      const route = key.slice(sp + 1).replace(/"/g, '\\"');
+      MonitoringService.DURATION_BUCKETS_MS.forEach((bucket, i) => {
+        prometheusMetrics.push(
+          `nexum_http_request_duration_ms_bucket{method="${method}",route="${route}",le="${bucket}"} ${m.buckets[i]}`,
+        );
+      });
+      prometheusMetrics.push(
+        `nexum_http_request_duration_ms_bucket{method="${method}",route="${route}",le="+Inf"} ${m.total}`,
+        `nexum_http_request_duration_ms_sum{method="${method}",route="${route}"} ${m.durationSum}`,
+        `nexum_http_request_duration_ms_count{method="${method}",route="${route}"} ${m.total}`,
+      );
+    }
     return prometheusMetrics.join('\n') + '\n';
   }
 
@@ -250,20 +302,46 @@ export class MonitoringService implements OnModuleInit {
   }
 
   // Public methods for middleware to call
-  recordRequest(responseTime: number, success: boolean) {
+    recordRequest(
+    method: string,
+    route: string,
+    statusCode: number,
+    responseTime: number,
+  ) {
+    // Contadores globales (compatibilidad con métricas existentes)
     this.requestMetrics.total++;
-    if (success) {
+    if (statusCode >= 200 && statusCode < 400) {
       this.requestMetrics.success++;
     } else {
       this.requestMetrics.error++;
     }
     this.requestMetrics.responseTimes.push(responseTime);
-
-    // Keep only last 1000 response times
     if (this.requestMetrics.responseTimes.length > 1000) {
       this.requestMetrics.responseTimes =
         this.requestMetrics.responseTimes.slice(-1000);
     }
+
+    // Métricas por ruta (método RED: Rate, Errors, Duration)
+    const key = `${method} ${route}`;
+    const m = this.routeMetrics.get(key) ?? {
+      total: 0,
+      statusClasses: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 },
+      durationSum: 0,
+      buckets: new Array(
+        MonitoringService.DURATION_BUCKETS_MS.length,
+      ).fill(0),
+    };
+
+    m.total++;
+    m.durationSum += responseTime;
+    const statusClass = `${Math.floor(statusCode / 100)}xx`;
+    if (m.statusClasses[statusClass] !== undefined) {
+      m.statusClasses[statusClass]++;
+    }
+    MonitoringService.DURATION_BUCKETS_MS.forEach((bucket, i) => {
+      if (responseTime <= bucket) m.buckets[i]++;
+    });
+    this.routeMetrics.set(key, m);
   }
 
   // Private helper methods
@@ -421,29 +499,25 @@ export class MonitoringService implements OnModuleInit {
     };
   }
 
-  private checkDiskHealth(): ComponentHealth {
-    // Simplified disk check - in production you'd check actual disk usage
+  private async checkDiskHealth(): Promise<ComponentHealth> {
+  
+  try {
+    const stats = await fs.promises.statfs(process.cwd());
+    const total = Number(stats.blocks) * Number(stats.bsize);
+    const free = Number(stats.bfree) * Number(stats.bsize);
+    const usedPct = ((total - free) / total) * 100;
     return {
-      status: 'healthy',
-      details: {
-        // Would implement actual disk usage checking
-        usage: 'Unknown',
-      },
+      status: usedPct > 90 ? 'unhealthy' : usedPct > 75 ? 'degraded' : 'healthy',
+      details: { usedPercentage: usedPct, freeGB: free / 1e9 },
       lastCheck: new Date().toISOString(),
     };
+  } catch (e) {
+    return { status: 'unhealthy', details: { error: (e as Error).message }, lastCheck: new Date().toISOString() };
   }
-
+}
+  
   private async getDetailedDiskHealth(): Promise<ComponentHealth> {
-    const basicHealth = this.checkDiskHealth();
-
-    // In production, implement actual disk space checking
-    return {
-      ...basicHealth,
-      details: {
-        ...basicHealth.details,
-        note: 'Disk usage monitoring not implemented',
-      },
-    };
+    return this.checkDiskHealth();
   }
 
   private calculateAverageResponseTime(): number {
@@ -498,4 +572,17 @@ export class MonitoringService implements OnModuleInit {
     // - Cache hit rates
     // - Business KPIs
   }
+  
+    private async getDbConnectionCount(): Promise<number> {
+    try {
+      const rows = await this.voucherRepo.query(
+        `SELECT count(*)::int AS count FROM pg_stat_activity
+         WHERE datname = current_database() AND state = 'active'`,
+      );
+      return rows[0]?.count ?? 0;
+    } catch {
+      return 0;
+    }
+  }
 }
+
