@@ -4,9 +4,19 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 /* eslint-disable @typescript-eslint/require-await */
 /* eslint-disable @typescript-eslint/no-unsafe-call */
-import { Controller, Get, Inject, Req } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Req,
+  Headers,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { MonitoringService } from './monitoring.service';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard, Roles } from '../auth/roles.guard';
+import { UserRole } from '../entities/user.entity';
 import { Request } from 'express';
 
 @ApiTags('Monitoring')
@@ -15,6 +25,8 @@ export class MonitoringController {
   constructor(private readonly monitoringService: MonitoringService) {}
 
   @Get('health')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN, UserRole.ADMIN)
   @ApiOperation({ summary: 'Basic health check' })
   @ApiResponse({ status: 200, description: 'Application is healthy' })
   async healthCheck() {
@@ -22,6 +34,8 @@ export class MonitoringController {
   }
 
   @Get('health/detailed')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN, UserRole.ADMIN)
   @ApiOperation({ summary: 'Detailed health check with all components' })
   @ApiResponse({ status: 200, description: 'Detailed health status' })
   async detailedHealthCheck() {
@@ -29,6 +43,8 @@ export class MonitoringController {
   }
 
   @Get('metrics')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN, UserRole.ADMIN)
   @ApiOperation({ summary: 'Get application metrics' })
   @ApiResponse({ status: 200, description: 'Application metrics' })
   async getMetrics() {
@@ -38,7 +54,14 @@ export class MonitoringController {
   @Get('metrics/prometheus')
   @ApiOperation({ summary: 'Get metrics in Prometheus format' })
   @ApiResponse({ status: 200, description: 'Prometheus metrics' })
-  async getPrometheusMetrics(@Req() req: Request) {
+  async getPrometheusMetrics(
+    @Req() req: Request,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const metricsToken = process.env.METRICS_TOKEN;
+    if (metricsToken && authorization !== `Bearer ${metricsToken}`) {
+      throw new UnauthorizedException('Token de métricas inválido');
+    }
     const metrics = await this.monitoringService.getPrometheusMetrics();
     if (req.res) {
       req.res.setHeader('Content-Type', 'text/plain');
@@ -47,6 +70,8 @@ export class MonitoringController {
   }
 
   @Get('uptime')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN, UserRole.ADMIN)
   @ApiOperation({ summary: 'Get application uptime' })
   @ApiResponse({ status: 200, description: 'Application uptime' })
   async getUptime() {
@@ -54,6 +79,8 @@ export class MonitoringController {
   }
 
   @Get('performance')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN, UserRole.ADMIN)
   @ApiOperation({ summary: 'Get performance metrics' })
   @ApiResponse({ status: 200, description: 'Performance metrics' })
   async getPerformanceMetrics() {

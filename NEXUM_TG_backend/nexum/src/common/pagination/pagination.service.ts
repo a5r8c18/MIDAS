@@ -130,10 +130,11 @@ export class PaginationService {
   /**
    * Apply search and sorting to query builder
    */
-  applySearchAndSort<T extends ObjectLiteral>(
+    applySearchAndSort<T extends ObjectLiteral>(
     queryBuilder: SelectQueryBuilder<T>,
     searchPaginationDto: any,
     searchableFields: string[],
+    sortableFields?: string[],
   ): SelectQueryBuilder<T> {
     const { search, sortBy, sortOrder } = searchPaginationDto;
 
@@ -146,9 +147,20 @@ export class PaginationService {
       queryBuilder.andWhere(`(${searchConditions})`, { search: `%${search}%` });
     }
 
-    // Apply sorting
-    if (sortBy) {
-      queryBuilder.addOrderBy(`"${sortBy}"`, sortOrder || 'DESC');
+    // Apply sorting — sortBy nunca se interpola en el SQL; solo se acepta
+    // si coincide con un campo de la allowlist (prevents ORDER BY injection).
+    const sortable = sortableFields ?? searchableFields;
+    const safeSortField = sortBy
+      ? sortable.find(
+          (field) => field === sortBy || field.split('.').pop() === sortBy,
+        )
+      : undefined;
+
+    if (safeSortField) {
+      queryBuilder.addOrderBy(
+        safeSortField,
+        sortOrder === 'ASC' ? 'ASC' : 'DESC',
+      );
     } else {
       // Default sorting
       queryBuilder.orderBy('createdAt', 'DESC');

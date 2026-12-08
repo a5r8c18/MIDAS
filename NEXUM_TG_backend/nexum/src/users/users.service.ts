@@ -6,6 +6,8 @@ import { JwtService } from '@nestjs/jwt';
 import { User, UserRole } from '../entities/user.entity';
 import { Company } from '../entities/company.entity';
 import { LoggerService, LogCategory } from '../common/logger.service';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction, AuditResource } from '../entities/audit-log.entity';
 
 @Injectable()
 export class UsersService {
@@ -16,6 +18,7 @@ export class UsersService {
     private readonly companyRepo: Repository<Company>,
     private readonly jwtService: JwtService,
     private readonly logger: LoggerService,
+    private readonly auditService: AuditService,
   ) {
     this.logger.setContext('UsersService');
   }
@@ -93,15 +96,11 @@ export class UsersService {
     });
 
     // TODO: Enviar email con el token
-    this.logger.log(`=== TOKEN DE CONFIGURACIÓN PARA USUARIO CREADO ===`, 'UsersService');
-    this.logger.log(`Usuario: ${savedUser.email}`, 'UsersService');
-    this.logger.log(`Empresa: ${company.name}`, 'UsersService');
-    this.logger.log(`Token: ${setupToken}`, 'UsersService');
+    // TODO: Enviar email con el token por canal seguro
     this.logger.log(
-      `URL: http://localhost:4200/setup-password?token=${setupToken}`,
+      `Setup token generado para ${savedUser.email} (empresa: ${company.name}).`,
       'UsersService',
     );
-    this.logger.log(`================================================`, 'UsersService');
 
     return {
       user: savedUser,
@@ -163,6 +162,16 @@ export class UsersService {
       );
     }
 
+        const oldValues = {
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      role: user.role,
+      isActive: user.isActive,
+    };
+    const newValues = { ...oldValues, ...data };
+    delete newValues.password; // nunca loguear passwords
+
     Object.assign(user, data);
     const updatedUser = await this.userRepo.save(user);
 
@@ -176,6 +185,19 @@ export class UsersService {
         details: { changedFields: Object.keys(data) }
       }
     );
+
+    await this.auditService.log({
+      companyId: user.companyId ?? null,
+      userId: user.id,
+      userEmail: user.email,
+      action: AuditAction.UPDATE,
+      resource: AuditResource.USER,
+      resourceId: user.id,
+      resourceName: `${user.firstName} ${user.lastName}`,
+      oldValues,
+      newValues,
+      success: true,
+    });
 
     return updatedUser;
   }
@@ -226,7 +248,7 @@ export class UsersService {
     return reactivatedUser;
   }
 
-  // Cambiar la propia contraseña verificando la actual (autoservicio)
+    // Cambiar la propia contraseña verificando la actual (autoservicio)
   async changeOwnPassword(id: string, currentPassword: string, newPassword: string) {
     const user = await this.userRepo.findOneBy({ id });
     if (!user || !user.password) {
@@ -254,7 +276,7 @@ export class UsersService {
     return updatedUser;
   }
 
-  // Cambiar contraseña
+    // Cambiar contraseña
   async changePassword(id: string, newPassword: string) {
     const user = await this.userRepo.findOneBy({ id });
     if (!user) {
@@ -276,4 +298,5 @@ export class UsersService {
 
     return updatedUser;
   }
+ 
 }

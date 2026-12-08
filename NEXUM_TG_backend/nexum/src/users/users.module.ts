@@ -9,6 +9,8 @@ import { Company } from '../entities/company.entity';
 import { CompaniesModule } from '../companies/companies.module';
 import { AuthModule } from '../auth/auth.module';
 import { LoggerModule } from '../logger/logger.module';
+import { AuditModule } from '../audit/audit.module';
+ 
 
 @Module({
   imports: [
@@ -16,6 +18,7 @@ import { LoggerModule } from '../logger/logger.module';
     CompaniesModule,
     forwardRef(() => AuthModule),
     LoggerModule,
+    AuditModule,
   ],
   controllers: [UsersController],
   providers: [UsersService, UserCompaniesService],

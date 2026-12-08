@@ -15,10 +15,10 @@ import { AuditAction, AuditResource } from '../entities/audit-log.entity';
 
 // Extender Request interface para incluir propiedades personalizadas
 interface AuthenticatedRequest extends Request {
-  user?: {
+    user?: {
     id: string;
-    firstName: string;
-    lastName: string;
+    name?: string;
+    sessionId?:string;
     email: string;
     role: string;
     companyId: number;
@@ -55,7 +55,7 @@ export class AuditInterceptor implements NestInterceptor {
 
     // Determinar acción y recurso basado en el método y ruta
     const { action, resource } = this.getActionAndResource(request);
-
+    const isPasswordChange = action === AuditAction.PASSWORD_CHANGE;
     return next.handle().pipe(
       tap(() => {
         // Éxito: registrar la acción
@@ -63,7 +63,7 @@ export class AuditInterceptor implements NestInterceptor {
         this.auditService.log({
           companyId: validCompanyId,
           userId: user?.id,
-          userName: user ? `${user.firstName} ${user.lastName}` : undefined,
+          userName: user?.name || user?.email || undefined,
           userEmail: user?.email,
           userRole: user?.role,
           action,
@@ -73,11 +73,13 @@ export class AuditInterceptor implements NestInterceptor {
           method: request.method,
           ipAddress: this.getClientIp(request),
           userAgent: request.headers['user-agent'] as string,
-          sessionId: request.session?.id,
+          sessionId: user?.sessionId,
           durationMs: duration,
           success: true,
           newValues: {
-            ...this.extractRelevantData(request.body),
+            ...(isPasswordChange
+              ? { passwordChanged: true }
+              : this.extractRelevantData(request.body)),
             // Agregar información de la empresa si está disponible
             companyInfo: user?.company
               ? {
@@ -97,7 +99,7 @@ export class AuditInterceptor implements NestInterceptor {
         this.auditService.log({
           companyId: validCompanyId,
           userId: user?.id,
-          userName: user ? `${user.firstName} ${user.lastName}` : undefined,
+          userName: user?.name || user?.email || undefined,
           userEmail: user?.email,
           userRole: user?.role,
           action,
@@ -107,12 +109,14 @@ export class AuditInterceptor implements NestInterceptor {
           method: request.method,
           ipAddress: this.getClientIp(request),
           userAgent: request.headers['user-agent'] as string,
-          sessionId: request.session?.id,
+          sessionId: user?.sessionId,
           durationMs: duration,
           success: false,
           errorMessage: error.message,
           newValues: {
-            ...this.extractRelevantData(request.body),
+            ...(isPasswordChange
+              ? { passwordChanged: true }
+              : this.extractRelevantData(request.body)),
             // Agregar información de la empresa si está disponible
             companyInfo: user?.company
               ? {
@@ -168,6 +172,10 @@ export class AuditInterceptor implements NestInterceptor {
 
     if (path.includes('/auth/logout')) {
       return { action: AuditAction.LOGOUT, resource: AuditResource.AUTH };
+    }
+
+    if (path.includes('change-password') || path.includes('/me/password')) {
+      return { action: AuditAction.PASSWORD_CHANGE, resource: AuditResource.USER };
     }
 
     if (path.includes('/movements/transfer')) {

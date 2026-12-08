@@ -170,11 +170,23 @@ export class VoucherService {
       });
 
     // Apply search and sorting using pagination service
-    this.paginationService.applySearchAndSort(qb, filters, [
-      'v.description',
-      'v.voucher_number',
-      'v.reference',
-    ]);
+        this.paginationService.applySearchAndSort(
+      qb,
+      filters,
+      [
+        'v.description',
+        'v.voucher_number',
+        'v.reference',
+      ],
+      [
+        'v.date',
+        'v.voucher_number',
+        'v.reference',
+        'v.description',
+        'v.status',
+        'v.createdAt',
+      ],
+    );
 
     return this.paginationService.paginate(qb, filters);
   }

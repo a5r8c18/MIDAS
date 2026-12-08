@@ -35,9 +35,10 @@ export class AuditLogsComponent implements OnInit {
   fromDate = signal<string>('');
   toDate = signal<string>('');
 
-  readonly actions = [
+    readonly actions = [
     'CREATE', 'UPDATE', 'DELETE', 'LOGIN', 'LOGOUT', 'READ',
-    'EXPORT', 'APPROVE', 'REJECT', 'TRANSFER', 'ENTRY', 'EXIT', 'RETURN'
+    'EXPORT', 'APPROVE', 'REJECT', 'TRANSFER', 'ENTRY', 'EXIT', 'RETURN',
+    'PASSWORD_CHANGE'
   ];
 
   readonly resources = [
@@ -202,6 +203,7 @@ export class AuditLogsComponent implements OnInit {
       case 'APPROVE': return 'text-emerald-400 bg-emerald-400/10 border-emerald-400/30';
       case 'REJECT': return 'text-orange-400 bg-orange-400/10 border-orange-400/30';
       case 'EXPORT': return 'text-cyan-400 bg-cyan-400/10 border-cyan-400/30';
+      case 'PASSWORD_CHANGE': return 'text-amber-400 bg-amber-400/10 border-amber-400/30';
       default: return 'text-slate-400 bg-slate-400/10 border-slate-400/30';
     }
   }

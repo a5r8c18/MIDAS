@@ -22,7 +22,8 @@ export enum AuditAction {
   TRANSFER = 'TRANSFER',
   ENTRY = 'ENTRY',
   EXIT = 'EXIT',
-  RETURN = 'RETURN'
+  RETURN = 'RETURN',
+  PASSWORD_CHANGE = 'PASSWORD_CHANGE'
 }
 
 export enum AuditResource {

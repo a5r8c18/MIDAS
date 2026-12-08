@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { randomUUID } from 'crypto';
 import { User, UserRole } from '../entities/user.entity';
 import { Company } from '../entities/company.entity';
 import { UserMFA } from '../entities/user-mfa.entity';
@@ -48,8 +49,9 @@ export class AuthService {
         .filter((uc) => uc.isActive)
         .map((uc) => uc.companyId),
     ].filter((id): id is number => id !== undefined && id !== null);
-    const payload = {
+        const payload = {
       sub: user.id,
+      jti: randomUUID(),
       email: user.email,
       name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
       role: user.role,

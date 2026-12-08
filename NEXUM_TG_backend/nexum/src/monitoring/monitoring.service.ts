@@ -376,6 +376,11 @@ export class MonitoringService implements OnModuleInit {
       await this.voucherRepo.query('SELECT 1');
       const responseTime = Date.now() - startTime;
 
+      this.avgQueryTime =
+        this.avgQueryTime === 0
+          ? responseTime
+          : this.avgQueryTime * 0.9 + responseTime * 0.1;
+
       return {
         status: 'healthy',
         responseTime,

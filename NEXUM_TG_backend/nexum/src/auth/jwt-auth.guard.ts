@@ -47,8 +47,9 @@ export class JwtAuthGuard implements CanActivate {
       });
       
       // Adjuntar usuario decodificado al request
-      request.user = {
+           request.user = {
         id: payload.sub,
+        sessionId: payload.jti,
         email: payload.email,
         name: payload.name,
         role: payload.role,

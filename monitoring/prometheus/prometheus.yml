@@ -5,6 +5,9 @@ global:
 scrape_configs:
   - job_name: 'nexum-api'
     metrics_path: '/monitoring/metrics/prometheus'
+    authorization:
+      type: Bearer
+      credentials: Wq9Er4Ty7Ui2Op5As8Df1Gh4Jk7Lz0Xc3Vb6Nm9Qw2Er5Ty8Ui1Op4As7Df0Gh3Jk6Lz9Xc2Vb5Nm8Qw1Er4Ty7Ui0Op3As6Df9Gh2Jk5Lz8Xc1Vb4Nm7Qw0Er3Ty6Ui
     static_configs:
       - targets: ['localhost:3001']
         labels:
