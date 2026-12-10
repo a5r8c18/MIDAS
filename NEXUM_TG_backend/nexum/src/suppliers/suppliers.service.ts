@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Supplier } from '../entities/supplier.entity';
+import { CreateSupplierDto, UpdateSupplierDto } from './dto/supplier.dto';
 
 @Injectable()
 export class SuppliersService {
@@ -46,7 +47,7 @@ export class SuppliersService {
     return `PRV-${String(last + 1).padStart(6, '0')}`;
   }
 
-  async create(companyId: number, data: any) {
+  async create(companyId: number, data: CreateSupplierDto) {
     if (!data.supplierCode) {
       data.supplierCode = await this.nextSupplierCode();
     }
@@ -54,7 +55,7 @@ export class SuppliersService {
     return this.supplierRepo.save(supplier);
   }
 
-  async update(companyId: number, id: string, data: any) {
+  async update(companyId: number, id: string, data: UpdateSupplierDto) {
     const supplier = await this.findOne(companyId, id);
     Object.assign(supplier, data);
     return this.supplierRepo.save(supplier);

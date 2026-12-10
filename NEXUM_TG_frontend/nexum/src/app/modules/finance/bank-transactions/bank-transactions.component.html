@@ -228,7 +228,24 @@
               </p>
             </div>
           }
-
+                    <!-- Concepto 35 (Creación de fondo pagos menores): el banco financia el fondo -->
+          @if (isPettyFund) {
+            <div class="sm:col-span-2">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Fondo de pagos menores destino *</label>
+              <select [(ngModel)]="form.cashRegisterId" name="pettyFundId"
+                      [disabled]="!!editingTx()?.cashRegisterId"
+                      class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60">
+                <option value="">Seleccionar fondo</option>
+                @for (r of depositFundOptions(); track r.id) {
+                  <option [value]="r.id">{{ r.registerCode }} — {{ r.registerName }} (saldo {{ r.currentBalance | number:'1.2-2' }})</option>
+                }
+              </select>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Se genera un "Otros cobros" en Caja por el monto financiado.
+                @if (editingTx()?.cashRegisterId) { El fondo destino no se puede cambiar. }
+              </p>
+            </div>
+          }
           <!-- Cliente (en Otros cobros el tercero también puede ser un trabajador) -->
           @if (selectedConcept?.requiresCustomer) {
             <div class="relative sm:col-span-2 min-w-0">
@@ -462,6 +479,58 @@
             </div>
           }
 
+                    <!-- Concepto 36 (Liquidaciones de nómina): nómina a pagar + comisión 835 opcional -->
+          @if (isPayrollFee) {
+            <div class="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/40 p-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nómina por pagar</label>
+                <input value="455 — Nóminas por Pagar" readonly
+                       class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+              </div>
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de gasto (comisión)</label>
+                <input value="835" readonly
+                       class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+              </div>
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Subcuenta de la 835</label>
+                <select [(ngModel)]="form.feeSubaccount" name="payrollFeeSubaccount"
+                        class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  @if (!feeSubaccountOptions().length) {
+                    <option value="">835 (sin subcuenta)</option>
+                  }
+                  @for (o of feeSubaccountOptions(); track o.value) {
+                    <option [value]="o.value">{{ o.label }}</option>
+                  }
+                </select>
+              </div>
+              <div class="flex flex-col">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Comisión bancaria</label>
+                <input type="number" step="0.01" min="0" [(ngModel)]="form.feeAmount" name="payrollFeeAmount"
+                       placeholder="0.00"
+                       class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <p class="sm:col-span-3 text-xs text-slate-500 dark:text-slate-400">
+                El banco paga la nómina más la comisión. El asiento debita Nóminas por pagar por el neto
+                (total menos comisión), debita la comisión en la 835 y acredita el banco por el total.
+                Deje la comisión en 0 si el banco no cobra.
+              </p>
+            </div>
+          }
+        
+          <!-- Concepto 30 (Intereses y Comisiones Bancarias): débito fijo 835-0010 -->
+          @if (isBankCharge) {
+            <div class="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/40 p-3">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de contrapartida</label>
+              <input value="835-0010 — Gastos por comisiones bancarias" readonly
+                     class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                El banco carga su comisión en el mismo egreso: el asiento debita la 835-0010
+                y acredita el banco por el total del comprobante.
+              </p>
+            </div>
+          }
+
           <!-- Conceptos con cuenta de ingreso del nomenclador (19 con comisión, 22 y 23 sin ella) -->
           @if (isIncomeAccountConcept) {
             <div class="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/40 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -577,13 +646,18 @@
         <!-- Monto: con cuenta de ingreso es el neto calculado (ingreso - comisión) -->
         <div>
           <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-            {{ isOnlinePayment ? 'Monto neto al banco' : 'Monto' }} *
+                        {{ isOnlinePayment ? 'Monto neto al banco' : isPayrollFee ? 'Importe de nómina' : 'Monto' }} *
           </label>
-          @if (isIncomeAccountConcept) {
+                              @if (isIncomeAccountConcept) {
             <input [value]="formatCurrency(onlineNetAmount)" readonly
                    class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm text-slate-500 dark:text-slate-400" />
           } @else {
             <input type="number" step="0.01" [(ngModel)]="form.amount" name="amount" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          }
+          @if (isPayrollFee) {
+            <p class="text-xs text-slate-500 dark:text-slate-400 sm:col-span-2 -mt-1">
+              Total al banco (nómina + comisión): <span class="font-semibold">{{ formatCurrency(payrollBankTotal) }}</span>
+            </p>
           }
         </div>
 
@@ -726,7 +800,7 @@
 
   <!-- Modal de selección de obligaciones de pago -->
   @if (payablesModalOpen()) {
-    <app-modal [isOpen]="payablesModalOpen()" [title]="'Obligaciones de pago · ' + form.counterpartyName"
+    <app-modal [isOpen]="payablesModalOpen()" [title]="'Obligaciones de pago · ' + payablePartyLabel"
                maxWidthClass="max-w-4xl" [showConfirm]="false" (closeEvent)="closePayablesModal()">
       <div class="space-y-3">
         <div class="relative">

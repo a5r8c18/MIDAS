@@ -32,6 +32,11 @@ export class BankReconciliationComponent implements OnInit, OnDestroy {
   statusFilter = signal('');
   currentPage = signal(1);
   pageSize = 20;
+  // Movimientos del extracto seleccionados para conciliar.
+  accountTransactions = signal<any[]>([]);
+  txPickerOpen = signal(false);
+  txLoading = signal(false);
+  selectedTxIds = signal<string[]>([]);
 
   isCreateOpen = signal(false);
   formError = signal('');
@@ -39,11 +44,6 @@ export class BankReconciliationComponent implements OnInit, OnDestroy {
   newRec: Partial<BankReconciliation> = {
     reconciliationDate: new Date().toISOString().split('T')[0],
     statementBalance: 0,
-    bookBalance: 0,
-    depositsInTransit: 0,
-    outstandingChecks: 0,
-    bankCharges: 0,
-    interestEarned: 0,
     status: 'difference',
   };
 
@@ -118,18 +118,114 @@ export class BankReconciliationComponent implements OnInit, OnDestroy {
     this.currentPage.set(page);
   }
 
+   
+    /** Saldo inicial de la cuenta: saldo actual menos el neto de sus movimientos. */
+  accountInitialBalance = signal<number | null>(null);
+
+  onAccountChange(): void {
+    this.selectedTxIds.set([]);
+    this.accountTransactions.set([]);
+    this.accountInitialBalance.set(null);
+    this.txPickerOpen.set(false);
+    const id = this.newRec.bankAccountId;
+    if (!id) return;
+    this.txLoading.set(true);
+    this.financeService.getBankTransactions(id).subscribe({
+            next: (data: any) => {
+        const all = Array.isArray(data) ? data : [];
+        const active = all.filter((t: any) => t.operationStatus !== 'cancelled');
+        const acc = this.bankAccounts().find((a: any) => a.id === id);
+        // Saldo con el que nació la cuenta = saldo actual - neto de movimientos.
+        const net = active.reduce(
+          (s: number, t: any) => s + (t.transactionType === 'credit' ? 1 : -1) * Number(t.amount || 0),
+          0,
+        );
+        const base = Number(acc?.balance ?? 0) - net;
+        // Si nació en 0, el primer "Carga Inicial" es el primer saldo añadido.
+        const firstOpening = active
+          .filter((t: any) => t.transactionCode === 'Carga Inicial')
+          .sort((a: any, b: any) => String(a.transactionDate).localeCompare(String(b.transactionDate)))[0];
+        this.accountInitialBalance.set(
+          base > 0.005 ? base : firstOpening ? Number(firstOpening.amount) : base,
+        );
+        this.accountTransactions.set(active.filter((t: any) => !t.reconciled));
+        this.txLoading.set(false);
+      },
+      error: () => this.txLoading.set(false),
+    });
+  }
+
+  toggleTx(id: string, checked: boolean): void {
+    const cur = this.selectedTxIds();
+    this.selectedTxIds.set(checked ? [...cur, id] : cur.filter((x) => x !== id));
+  }
+
+  isTxSelected(id: string): boolean {
+    return this.selectedTxIds().includes(id);
+  }
+
+  toggleAllTxs(checked: boolean): void {
+    this.selectedTxIds.set(checked ? this.accountTransactions().map((t: any) => t.id) : []);
+  }
+
+  get allTxsSelected(): boolean {
+    const list = this.accountTransactions();
+    return list.length > 0 && this.selectedTxIds().length === list.length;
+  }
+
+    /** Neto de los movimientos seleccionados (créditos − débitos). */
+  selectedNet = computed(() => {
+    const ids = this.selectedTxIds();
+    return this.accountTransactions()
+      .filter((t: any) => ids.includes(t.id))
+      .reduce(
+        (s: number, t: any) => s + (t.transactionType === 'credit' ? 1 : -1) * Number(t.amount || 0),
+        0,
+      );
+  });
+
+  /** Saldo final esperado: saldo inicial + neto de los movimientos elegidos. */
+  expectedFinalBalance = computed(() => (this.accountInitialBalance() ?? 0) + this.selectedNet());
+
+  /** Solo se puede conciliar con cuenta, ≥1 movimiento y saldo final exacto. */
+  get canReconcile(): boolean {
+    return (
+      !!this.newRec.bankAccountId &&
+      this.selectedTxIds().length > 0 &&
+      this.accountInitialBalance() != null &&
+      Math.abs(Number(this.newRec.statementBalance ?? 0) - this.expectedFinalBalance()) < 0.005
+    );
+  }
+
+  /** Mensaje de error cuando el saldo final no cuadra con los movimientos. */
+  get reconcileError(): string | null {
+    if (
+      !this.newRec.bankAccountId ||
+      this.selectedTxIds().length === 0 ||
+      this.accountInitialBalance() == null
+    ) {
+      return null;
+    }
+    if (Math.abs(Number(this.newRec.statementBalance ?? 0) - this.expectedFinalBalance()) >= 0.005) {
+      return (
+        `El saldo final no coincide: ${this.formatNumber(this.accountInitialBalance()!)} ` +
+        `(inicial) ${this.selectedNet() >= 0 ? '+' : '-'} ${this.formatNumber(Math.abs(this.selectedNet()))} ` +
+        `(movimientos) = ${this.formatNumber(this.expectedFinalBalance())} esperado`
+      );
+    }
+    return null;
+  }
+
   openCreate(): void {
     this.newRec = {
       reconciliationDate: new Date().toISOString().split('T')[0],
       statementBalance: 0,
-      bookBalance: 0,
-      depositsInTransit: 0,
-      outstandingChecks: 0,
-      bankCharges: 0,
-      interestEarned: 0,
       status: 'difference',
     };
     this.formError.set('');
+    this.accountTransactions.set([]);
+    this.txPickerOpen.set(false);
+    this.selectedTxIds.set([]);
     this.isCreateOpen.set(true);
   }
 
@@ -143,8 +239,15 @@ export class BankReconciliationComponent implements OnInit, OnDestroy {
       this.formError.set('Cuenta bancaria y fecha son obligatorios');
       return;
     }
+    if (!this.canReconcile) {
+      this.formError.set(
+        this.reconcileError ||
+          'Seleccione la cuenta, al menos un movimiento del extracto y verifique que el saldo final coincida',
+      );
+      return;
+    }
     this.formError.set('');
-    this.bankReconciliationService.create(this.newRec).subscribe({
+    this.bankReconciliationService.create({ ...this.newRec, transactionIds: this.selectedTxIds() }).subscribe({
       next: () => {
         this.closeCreate();
         this.loadReconciliations();
@@ -200,6 +303,10 @@ export class BankReconciliationComponent implements OnInit, OnDestroy {
 
   formatNumber(value: number): string {
     return value.toLocaleString('es-CU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+    formatTxAmount(value: any): string {
+    return this.formatNumber(Number(value) || 0);
   }
 
   formatCurrency(value: number | undefined): string {

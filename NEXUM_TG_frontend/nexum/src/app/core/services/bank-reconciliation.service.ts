@@ -23,6 +23,7 @@ export interface BankReconciliation {
   bankCharges: number;
   interestEarned: number;
   notes: string | null;
+  transactionIds?: string[];
   reconciledBy: string | null;
   createdAt: string;
 }

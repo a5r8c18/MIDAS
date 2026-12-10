@@ -99,7 +99,7 @@
 
   <!-- Modal Crear -->
   @if (isCreateOpen()) {
-    <app-modal [isOpen]="isCreateOpen()" [title]="'Nueva Conciliación'" [confirmText]="'Crear'" (closeEvent)="closeCreate()" (confirmEvent)="createReconciliation()">
+<app-modal [isOpen]="isCreateOpen()" [title]="'Conciliación Bancaria'" [confirmText]="'Conciliar'" [confirmDisabled]="!canReconcile" (closeEvent)="closeCreate()" (confirmEvent)="createReconciliation()">
       <div class="space-y-4">
         @if (formError()) {
           <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 text-sm text-red-600 dark:text-red-400">
@@ -109,7 +109,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta Bancaria *</label>
-            <select [(ngModel)]="newRec.bankAccountId" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <select [(ngModel)]="newRec.bankAccountId" (ngModelChange)="onAccountChange()" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
               <option value="">Seleccionar cuenta</option>
               @for (account of bankAccounts(); track account.id) {
                 <option [value]="account.id">{{ account.accountNumber }} - {{ account.bankName }}</option>
@@ -121,34 +121,67 @@
             <input [(ngModel)]="newRec.reconciliationDate" type="date" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
           </div>
           <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Saldo del Extracto *</label>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Saldo inicial</label>
+               <input [value]="accountInitialBalance() != null ? formatNumber(accountInitialBalance()!) : 'Seleccione una cuenta'" readonly
+                   class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Saldo en libro de la cuenta seleccionada</p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Saldo final *</label>
             <input [(ngModel)]="newRec.statementBalance" type="number" step="0.01" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Saldo del estado de cuenta del banco</p>
           </div>
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Saldo del Libro *</label>
-            <input [(ngModel)]="newRec.bookBalance" type="number" step="0.01" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Depósitos en Tránsito</label>
-            <input [(ngModel)]="newRec.depositsInTransit" type="number" step="0.01" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cheques Pendientes</label>
-            <input [(ngModel)]="newRec.outstandingChecks" type="number" step="0.01" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cargos Bancarios</label>
-            <input [(ngModel)]="newRec.bankCharges" type="number" step="0.01" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Intereses Ganados</label>
-            <input [(ngModel)]="newRec.interestEarned" type="number" step="0.01" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div class="sm:col-span-2">
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Notas</label>
-            <textarea [(ngModel)]="newRec.notes" rows="2" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
-          </div>
+                    @if (reconcileError) {
+            <p class="sm:col-span-2 text-xs text-red-600 dark:text-red-400">{{ reconcileError }}</p>
+          } @else if (expectedFinalBalance() !== null && selectedTxIds().length) {
+            <p class="sm:col-span-2 text-xs text-slate-500 dark:text-slate-400">
+              Saldo final esperado: <span class="font-medium">{{ formatNumber(expectedFinalBalance()) }}</span>
+            </p>
+          }
         </div>
+
+        <!-- Movimientos del extracto -->
+        <div class="border border-slate-200 dark:border-slate-600 rounded-lg">
+          <button type="button" (click)="txPickerOpen.set(!txPickerOpen())"
+                  class="w-full flex items-center justify-between px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors">
+            <span>
+              Movimientos del extracto
+              @if (selectedTxIds().length) {
+                <span class="ml-2 text-xs bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 px-2 py-0.5 rounded-full">{{ selectedTxIds().length }} seleccionado(s)</span>
+              }
+            </span>
+            <span>{{ txPickerOpen() ? '▲' : '▼' }}</span>
+          </button>
+          @if (txPickerOpen()) {
+            <div class="border-t border-slate-200 dark:border-slate-600 max-h-64 overflow-y-auto">
+              @if (txLoading()) {
+                <div class="px-3 py-4 text-sm text-slate-500 dark:text-slate-400 text-center">Cargando movimientos...</div>
+              } @else if (!newRec.bankAccountId) {
+                <div class="px-3 py-4 text-sm text-slate-500 dark:text-slate-400 text-center">Seleccione primero la cuenta bancaria</div>
+              } @else if (!accountTransactions().length) {
+                <div class="px-3 py-4 text-sm text-slate-500 dark:text-slate-400 text-center">No hay movimientos pendientes de conciliar</div>
+              } @else {
+                <label class="flex items-center gap-2 px-3 py-2 border-b border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/50 cursor-pointer">
+                  <input type="checkbox" [checked]="allTxsSelected" (change)="toggleAllTxs($any($event.target).checked)"
+                         class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+                  <span class="text-sm font-medium text-slate-700 dark:text-slate-300">Todos ({{ accountTransactions().length }})</span>
+                </label>
+                @for (tx of accountTransactions(); track tx.id) {
+                  <label class="flex items-center gap-3 px-3 py-2 border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                    <input type="checkbox" [checked]="isTxSelected(tx.id)" (change)="toggleTx(tx.id, $any($event.target).checked)"
+                           class="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500" />
+                    <span class="font-mono text-xs text-slate-500 dark:text-slate-400 w-28 shrink-0">{{ formatDate(tx.transactionDate) }}</span>
+                    <span class="font-mono text-xs text-slate-500 dark:text-slate-400 w-24 shrink-0">{{ tx.transactionNumber }}</span>
+                    <span class="flex-1 text-sm text-slate-700 dark:text-slate-300 truncate">{{ tx.description || tx.counterpartConcept?.name || '' }}</span>
+                    <span class="text-sm font-medium" [class]="tx.transactionType === 'credit' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
+                      {{ tx.transactionType === 'credit' ? '+' : '-' }}{{ formatTxAmount(tx.amount) }}
+                    </span>
+                  </label>
+                }
+              }
+            </div>
+          }
+        </div>        
       </div>
     </app-modal>
   }

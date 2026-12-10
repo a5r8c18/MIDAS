@@ -11,10 +11,16 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UserRole } from '../entities/user.entity';
+import { LoggerService } from '../common/logger.service';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly logger: LoggerService,
+  ) {
+    this.logger.setContext('JwtAuthGuard');
+  }
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest();
@@ -22,32 +28,23 @@ export class JwtAuthGuard implements CanActivate {
     const url = request.url;
     const method = request.method;
 
-    console.log('🔐 JWT GUARD - Petición recibida:', {
-      method,
-      url,
-      hasAuthHeader: !!authHeader,
-      authHeader: authHeader ? authHeader.substring(0, 20) + '...' : 'none'
-    });
+    this.logger.debug(`Request: ${method} ${url} (auth: ${!!authHeader})`);
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      console.log('❌ JWT GUARD - No hay token Bearer válido');
       throw new UnauthorizedException('Token de autenticación requerido');
     }
 
     const token = authHeader.split(' ')[1];
-    console.log('🔐 JWT GUARD - Token extraído, longitud:', token.length);
 
     try {
       const payload = this.jwtService.verify(token);
-      console.log('✅ JWT GUARD - Token verificado exitosamente:', {
-        sub: payload.sub,
-        email: payload.email,
-        role: payload.role,
-        companyId: payload.companyId
-      });
-      
+
+      this.logger.debug(
+        `Token verificado: ${payload.email} (${payload.role}) companyId=${payload.companyId}`,
+      );
+
       // Adjuntar usuario decodificado al request
-           request.user = {
+      request.user = {
         id: payload.sub,
         sessionId: payload.jti,
         email: payload.email,
@@ -75,11 +72,12 @@ export class JwtAuthGuard implements CanActivate {
 
       return true;
     } catch (error) {
-      console.log('❌ JWT GUARD - Error verificando token:', {
-        error: error.message,
-        name: error.name,
-        expiredAt: error.expiredAt
-      });
+      if (error instanceof ForbiddenException) {
+        throw error;
+      }
+      this.logger.warn(
+        `Token inválido o expirado en ${method} ${url}: ${String(error?.message ?? error)}`,
+      );
       throw new UnauthorizedException('Token inválido o expirado');
     }
   }

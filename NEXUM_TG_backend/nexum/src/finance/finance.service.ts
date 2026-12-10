@@ -114,9 +114,9 @@ const CASH_RECEIPT_FIELDS = [
 ] as const;
 
 /** Comprobantes de caja con asiento propio (débito a la caja, crédito a la contrapartida). */
-const CASH_OWN_VOUCHER_TYPES = new Set(['recibo_ingreso', 'otros_cobros']);
+const CASH_OWN_VOUCHER_TYPES = new Set(['recibo_ingreso', 'otros_cobros', 'otros_pagos']);
 
-type CashDocumentKind = 'recibo_ingreso' | 'otros_cobros' | 'liquidacion_cobro' | 'liquidacion_pago';
+type CashDocumentKind = 'recibo_ingreso' | 'otros_cobros' | 'otros_pagos' | 'liquidacion_cobro' | 'liquidacion_pago';
 
 /** Liquidaciones de documentos desde Caja (su asiento es el del pago). */
 const CASH_SETTLEMENT_TYPES = new Set(['liquidacion_cobro', 'liquidacion_pago']);
@@ -126,6 +126,7 @@ const CASH_DOCUMENT_PREFIX: Record<string, string> = {
   recibo_ingreso: 'RI',
   liquidacion_cobro: 'LC',
   otros_cobros: 'OC',
+  otros_pagos: 'OP',
   liquidacion_pago: 'LP',
   transferencia_fondos: 'TF',
 };
@@ -172,6 +173,34 @@ const ADVANCE_CONCEPTS = new Set(['26', '27']);
  * y anticipos (26/27), cuyo tercero vincula el movimiento con la obligación.
  */
 const THIRD_PARTY_REQUIRED_CONCEPTS = new Set(['20', '21', '26', '27']);
+
+/**
+ * Concepto 36 (Liquidaciones de nóminas): el banco paga la nómina más la
+ * comisión que cobra aparte. El comprobante debita la 455 (Nóminas por
+ * Pagar, o el mapping PAYROLL_PAYMENT) por el neto y la 835 por la comisión.
+ */
+const PAYROLL_SETTLEMENT_CONCEPT = '36';
+const EXPENSE_FEE_ACCOUNT = '835';
+const PAYROLL_PAYABLE_FALLBACK = '455';
+const EXPENSE_FEE_CONCEPTS = new Set([PAYROLL_SETTLEMENT_CONCEPT]);
+
+/**
+ * Concepto 30 (Intereses y Comisiones Bancarias): el banco carga su comisión
+ * dentro del mismo egreso, por lo que el comprobante debita la 835-0010
+ * (Gastos por comisiones bancarias) y acredita la cuenta del banco.
+ */
+const BANK_CHARGE_CONCEPT = '30';
+const BANK_CHARGE_ACCOUNT = '835-0010';
+const BANK_CHARGE_FALLBACK_ACCOUNT = '835';
+const BANK_CHARGE_CONCEPTS = new Set([BANK_CHARGE_CONCEPT]);
+
+/**
+ * Concepto 35 (Creación de fondo pagos menores): el banco financia el fondo
+ * de caja; el asiento debita la cuenta del fondo y en Caja entra como
+ * "Otros cobros".
+ */
+const PETTY_FUND_CONCEPT = '35';
+const PETTY_FUND_CONCEPTS = new Set([PETTY_FUND_CONCEPT]);
 
 /**
  * Conceptos de ingreso que no se registran en Banco: 28 (los cobros
@@ -1541,6 +1570,18 @@ export class FinanceService {
     if (isIncomeAccount) {
       data.amount = Math.round((Number(online.incomeAmount) - Number(online.feeAmount)) * 100) / 100;
     }
+    
+    // Conceptos de egreso con comisión (36 Liquidaciones de nómina): la
+    // cuenta de gasto queda fijada en la 835 y el usuario elige la subcuenta.
+    const expenseFee = EXPENSE_FEE_CONCEPTS.has(concept?.code ?? '')
+      ? await this.validateExpenseCommission(companyId, data)
+      : null;
+
+          // Concepto 30: la cuenta de contrapartida queda fijada en la 835-0010
+    // (o la 835 si la empresa no creó la subcuenta).
+    if (concept?.code === BANK_CHARGE_CONCEPT) {
+      data.counterpartyAccount = await this.bankChargeAccountCode(companyId);
+    }
 
     // Concepto 38: la cuenta contraria en la misma moneda se mueve en
     // sentido opuesto (corriente ↔ gastos cuando hay más de dos cuentas).
@@ -1597,6 +1638,7 @@ export class FinanceService {
     const tx = txRepo.create({
       ...pick(data, BANK_TRANSACTION_FIELDS),
       ...online,
+      ...(expenseFee ?? {}),
       counterpartConceptCode: concept?.code ?? null,
       counterpartyAccount: data.counterpartyAccount ?? null,
       counterpartyName: data.counterpartyName ?? null,
@@ -1655,10 +1697,15 @@ export class FinanceService {
     if (isIncomeAccount) {
       await this.createOnlinePaymentVoucher(companyId, saved, manager);
     }
-    if (saved.counterpartConceptCode && ADVANCE_CONCEPTS.has(saved.counterpartConceptCode)) {
+        if (saved.counterpartConceptCode && ADVANCE_CONCEPTS.has(saved.counterpartConceptCode)) {
       await this.createAdvanceVoucher(companyId, saved, manager);
     }
-
+    if (saved.counterpartConceptCode === PAYROLL_SETTLEMENT_CONCEPT) {
+      await this.createPayrollSettlementVoucher(companyId, saved, manager);
+    }
+    if (saved.counterpartConceptCode === BANK_CHARGE_CONCEPT) {
+      await this.createBankChargeVoucher(companyId, saved, manager);
+    }
     if (data.accountReceivableId || (Array.isArray(data.accountReceivableIds) && data.accountReceivableIds.length)) {
       await this.settleReceivableFromBankTransaction(companyId, saved, data, manager);
     }
@@ -1680,6 +1727,18 @@ export class FinanceService {
       if (data.cashRegisterId && data.sourceModule !== 'cash') {
         await this.createCashDepositMovement(companyId, saved, ba, depositFund, manager);
       }
+    }
+
+    // Concepto 35 (Creación de fondo pagos menores): el banco financia el
+    // fondo de caja; en Caja entra como "Otros cobros".
+    if (concept?.code === PETTY_FUND_CONCEPT && saved.transactionType === 'debit') {
+      const fund = await this.pettyFundTarget(companyId, saved, data, ba, manager);
+      if (!saved.cashRegisterId) {
+        saved.cashRegisterId = fund.id;
+        await txRepo.save(saved);
+      }
+      await this.createPettyFundVoucher(companyId, saved, ba, fund, manager);
+      await this.createPettyFundMovement(companyId, saved, ba, fund, manager);
     }
 
     return saved;
@@ -1808,6 +1867,118 @@ export class FinanceService {
         (tx.notes ? ` - ${tx.notes}` : ''),
       counterpartyName: tx.counterpartyName || ba.bankName,
       documentType: 'deposito_cuenta',
+      documentNumber: tx.transactionNumber,
+      cashRegisterId: cr.id,
+      companyId,
+    } as Partial<CashMovement>);
+    return cmRepo.save(cm);
+  }
+
+    /**
+   * Fondo de pagos menores que recibe el financiamiento del concepto 35:
+   * debe estar abierto y en la misma moneda que la cuenta bancaria.
+   */
+  private async pettyFundTarget(
+    companyId: number,
+    tx: BankTransaction,
+    data: any,
+    ba: BankAccount,
+    manager: EntityManager,
+  ): Promise<CashRegister> {
+    if (!data.cashRegisterId) {
+      throw new BadRequestException('Seleccione el fondo de pagos menores que recibe el financiamiento');
+    }
+    const cr = await this.findOpenCashRegisterFor(companyId, data.cashRegisterId, null, manager);
+    if ((cr.currency || 'CUP') !== (ba.currency || 'CUP')) {
+      throw new BadRequestException(
+        `El fondo ${cr.registerCode} es en ${cr.currency} y la cuenta ${ba.accountNumber} en ${ba.currency}; financie un fondo de la misma moneda`,
+      );
+    }
+    return cr;
+  }
+
+  /**
+   * Asiento del fondeo del fondo de pagos menores (concepto 35):
+   *   Débito: cuenta contable del fondo · Crédito: cuenta contable del banco.
+   */
+  private async createPettyFundVoucher(
+    companyId: number,
+    tx: BankTransaction,
+    ba: BankAccount,
+    cr: CashRegister,
+    manager: EntityManager,
+  ): Promise<void> {
+    const isUsd = ba.currency === 'USD';
+    const rate = isUsd ? Number(tx.exchangeRate) : 1;
+    if (isUsd && !(rate > 1)) {
+      throw new BadRequestException(
+        `El comprobante ${tx.transactionNumber} es de una cuenta en USD: indique la tasa de cambio`,
+      );
+    }
+    const amount = Math.round(Number(tx.amount) * rate * 100) / 100;
+    const bankLabel = `${ba.bankName} - ${ba.accountNumber}`;
+    await this.voucherService.createVoucherFromModule(
+      companyId,
+      'finance',
+      tx.id,
+      {
+        date: tx.transactionDate,
+        description: `Fondeo pagos menores ${tx.transactionNumber} - banco ${bankLabel} a caja ${cr.registerCode}`,
+        type: 'ajuste',
+        reference: tx.transactionNumber,
+        createdBy: 'Sistema',
+        lines: [
+          {
+            accountCode: await this.cashAccountingCode(companyId, cr),
+            debit: amount,
+            credit: 0,
+            description: `Fondeo pagos menores caja ${cr.registerCode}`,
+          },
+          {
+            accountCode: this.bankAccountingCode(ba),
+            debit: 0,
+            credit: amount,
+            description: `Fondeo desde banco ${bankLabel}`,
+          },
+        ],
+      },
+      manager,
+    );
+  }
+
+  /**
+   * Ingreso en Caja que genera el fondeo registrado en Banco (concepto 35):
+   * aumenta el saldo del fondo y queda como "Otros cobros" enlazado por el
+   * número del comprobante.
+   */
+  private async createPettyFundMovement(
+    companyId: number,
+    tx: BankTransaction,
+    ba: BankAccount,
+    cr: CashRegister,
+    manager: EntityManager,
+  ): Promise<CashMovement> {
+    const amount = Number(tx.amount);
+    cr.currentBalance = Number(cr.currentBalance) + amount;
+    await manager.getRepository(CashRegister).save(cr);
+
+    const cmRepo = manager.getRepository(CashMovement);
+    const cm = cmRepo.create({
+      movementNumber: await this.sequenceService.nextFormatted(
+        companyId,
+        'cash-movement',
+        'CAJ',
+        { manager },
+      ),
+      movementDate: new Date(tx.transactionDate),
+      movementType: 'income',
+      amount,
+      balanceAfter: Number(cr.currentBalance),
+      description:
+        `Fondeo desde banco ${ba.bankName} - ${ba.accountNumber}` +
+        (tx.notes ? ` - ${tx.notes}` : ''),
+      counterpartyName: ba.bankName,
+      documentType: 'otros_cobros',
       documentNumber: tx.transactionNumber,
       cashRegisterId: cr.id,
       companyId,
@@ -2183,6 +2354,59 @@ export class FinanceService {
     return { incomeAccount, incomeAmount, feeAccount, feeAmount, incomeSubaccount, incomeSubaccountName, feeSubaccount, feeSubaccountName };
   }
 
+    /**
+   * Conceptos de egreso con comisión bancaria (36 Liquidaciones de nómina):
+   * el monto del comprobante es el total que sale del banco (nómina +
+   * comisión); la nómina es `amount - feeAmount` y se debita a la 455
+   * (o el mapping PAYROLL_PAYMENT). La comisión va a la 835, cuenta fija
+   * como en el concepto 19; el usuario elige la subcuenta.
+   */
+  private async validateExpenseCommission(companyId: number, data: any) {
+    const totalAmount = Math.round(Number(data.amount) * 100) / 100;
+    const feeAmount = Math.round(Number(data.feeAmount || 0) * 100) / 100;
+    if (!(totalAmount > 0)) {
+      throw new BadRequestException('Indique el importe del pago');
+    }
+    if (feeAmount < 0) {
+      throw new BadRequestException('La comisión no puede ser negativa');
+    }
+    if (feeAmount >= totalAmount) {
+      throw new BadRequestException('La comisión debe ser menor que el importe del pago');
+    }
+
+    const accountRepo = this.dataSource.getRepository(Account);
+    const feeAccount = await accountRepo.findOneBy({ companyId, code: EXPENSE_FEE_ACCOUNT });
+    if (!feeAccount) {
+      throw new BadRequestException(`La cuenta ${EXPENSE_FEE_ACCOUNT} no existe en el nomenclador de la empresa`);
+    }
+    if (feeAccount.type !== 'expense') {
+      throw new BadRequestException(`La cuenta ${EXPENSE_FEE_ACCOUNT} - ${feeAccount.name} no es una cuenta de gasto`);
+    }
+
+    let feeSubaccount = String(data.feeSubaccount ?? '').trim() || null;
+    // Si la 835 está subdividida y no se eligió subcuenta, la comisión va a
+    // la 835-0010 (Gastos por comisiones bancarias), igual que en el 19.
+    if (feeAmount > 0 && !feeSubaccount) {
+      const defaultFee = await accountRepo.findOneBy({ companyId, code: ONLINE_PAYMENT_DEFAULT_FEE_SUBACCOUNT });
+      if (defaultFee) feeSubaccount = defaultFee.code;
+    }
+    let feeSubaccountName: string | null = null;
+    if (feeSubaccount) {
+      const sub = await accountRepo.findOneBy({ companyId, code: feeSubaccount });
+      if (!sub || sub.parentCode !== EXPENSE_FEE_ACCOUNT) {
+        throw new BadRequestException(`La subcuenta ${feeSubaccount} no existe o no pertenece a la ${EXPENSE_FEE_ACCOUNT}`);
+      }
+      feeSubaccountName = sub.name;
+    }
+
+    return {
+      feeAccount: EXPENSE_FEE_ACCOUNT,
+      feeAmount: feeAmount > 0 ? feeAmount : null,
+      feeSubaccount,
+      feeSubaccountName,
+    };
+  }
+
   /**
    * Comprobante del concepto 19 (Ingresos por Pago en Línea). El banco
    * descuenta su comisión del cobro, por lo que:
@@ -2326,6 +2550,171 @@ export class FinanceService {
         reference: tx.transactionNumber,
         createdBy: 'Sistema',
         lines,
+      },
+      manager,
+    );
+  }
+  
+    /**
+   * Comprobante del concepto 36 (Liquidaciones de nómina). El banco paga la
+   * nómina más la comisión que cobra aparte, por lo que:
+   *   Débito:  Nóminas por pagar (neto = monto − comisión) + 835 (comisión)
+   *   Crédito: cuenta contable del banco (monto total)
+   */
+  private async createPayrollSettlementVoucher(
+    companyId: number,
+    tx: BankTransaction,
+    manager: EntityManager,
+  ): Promise<void> {
+    const ba = await manager.getRepository(BankAccount).findOneBy({ id: tx.bankAccountId, companyId });
+    if (!ba) throw new NotFoundException('Cuenta bancaria no encontrada');
+    const bankAccountCode = this.bankAccountingCode(ba);
+
+    // La cuenta de nóminas por pagar es la del mapping PAYROLL_PAYMENT
+    // (455 por defecto), la misma que usa el pago de nómina desde RRHH.
+    const payrollAccount =
+      (await this.accountMappingService.getAccountForMapping(companyId, MappingType.PAYROLL_PAYMENT)) ||
+      PAYROLL_PAYABLE_FALLBACK;
+
+    const isUsd = ba.currency === 'USD';
+    const rate = isUsd ? Number(tx.exchangeRate) : 1;
+    if (isUsd && !(rate > 1)) {
+      throw new BadRequestException(
+        `El comprobante ${tx.transactionNumber} es de una cuenta en USD: indique la tasa de cambio`,
+      );
+    }
+    const toCup = (v: number) => Math.round(Number(v) * rate * 100) / 100;
+    const total = toCup(Number(tx.amount));
+    const fee = toCup(Number(tx.feeAmount || 0));
+    const payroll = Math.round((total - fee) * 100) / 100;
+
+    if (!(payroll > 0)) {
+      throw new BadRequestException(
+        `El comprobante ${tx.transactionNumber}: la comisión no puede ser mayor o igual que el importe`,
+      );
+    }
+
+    const bankLabel = `${ba.bankName} - ${ba.accountNumber}`;
+    const lines: any[] = [
+      {
+        accountCode: payrollAccount,
+        debit: payroll,
+        credit: 0,
+        description: `Liquidación nómina ${tx.transactionNumber}`,
+      },
+    ];
+    if (fee > 0 && tx.feeAccount) {
+      lines.push({
+        accountCode: tx.feeAccount,
+        debit: fee,
+        credit: 0,
+        description: `Comisión bancaria ${tx.transactionNumber}`,
+        ...(tx.feeSubaccount
+          ? { subaccountCode: tx.feeSubaccount, subaccountName: tx.feeSubaccountName }
+          : {}),
+      });
+    }
+    lines.push({
+      accountCode: bankAccountCode,
+      debit: 0,
+      credit: total,
+      description: `Pago nómina ${bankLabel}`,
+    });
+
+    const concept = tx.counterpartConceptCode
+      ? await this.findOneCounterpartConcept(tx.counterpartConceptCode)
+      : null;
+    const conceptName = concept?.name || 'Liquidación de nómina';
+
+    await this.voucherService.createVoucherFromModule(
+      companyId,
+      'finance',
+      tx.id,
+      {
+        date: tx.transactionDate,
+        description: `${conceptName} ${tx.transactionNumber} - ${bankLabel}`,
+        type: 'nomina',
+        reference: tx.transactionNumber,
+        createdBy: 'Sistema',
+        lines,
+      },
+      manager,
+    );
+  }
+
+    /**
+   * Cuenta del gasto por cargos bancarios: la subcuenta 835-0010 si existe;
+   * si la empresa no la creó, se usa la 835 directamente.
+   */
+  private async bankChargeAccountCode(companyId: number): Promise<string> {
+    const accountRepo = this.dataSource.getRepository(Account);
+    const sub = await accountRepo.findOneBy({ companyId, code: BANK_CHARGE_ACCOUNT });
+    if (sub) return sub.code;
+    const parent = await accountRepo.findOneBy({ companyId, code: BANK_CHARGE_FALLBACK_ACCOUNT });
+    if (!parent || parent.type !== 'expense') {
+      throw new BadRequestException(
+        `La cuenta ${BANK_CHARGE_FALLBACK_ACCOUNT} no existe o no es de gasto en el nomenclador de la empresa`,
+      );
+    }
+    return parent.code;
+  }
+
+  /**
+   * Comprobante del concepto 30 (Intereses y Comisiones Bancarias): el banco
+   * carga su comisión dentro del mismo egreso, por lo que:
+   *   Débito:  cuenta de gasto bancario (835-0010 por defecto)
+   *   Crédito: cuenta contable del banco (monto total)
+   */
+  private async createBankChargeVoucher(
+    companyId: number,
+    tx: BankTransaction,
+    manager: EntityManager,
+  ): Promise<void> {
+    const ba = await manager.getRepository(BankAccount).findOneBy({ id: tx.bankAccountId, companyId });
+    if (!ba) throw new NotFoundException('Cuenta bancaria no encontrada');
+    const bankAccountCode = this.bankAccountingCode(ba);
+
+    const chargeAccount = tx.counterpartyAccount || (await this.bankChargeAccountCode(companyId));
+
+    const isUsd = ba.currency === 'USD';
+    const rate = isUsd ? Number(tx.exchangeRate) : 1;
+    if (isUsd && !(rate > 1)) {
+      throw new BadRequestException(
+        `El comprobante ${tx.transactionNumber} es de una cuenta en USD: indique la tasa de cambio`,
+      );
+    }
+    const amount = Math.round(Number(tx.amount) * rate * 100) / 100;
+
+    const bankLabel = `${ba.bankName} - ${ba.accountNumber}`;
+    const concept = tx.counterpartConceptCode
+      ? await this.findOneCounterpartConcept(tx.counterpartConceptCode)
+      : null;
+    const conceptName = concept?.name || 'Comisión bancaria';
+
+    await this.voucherService.createVoucherFromModule(
+      companyId,
+      'finance',
+      tx.id,
+      {
+        date: tx.transactionDate,
+        description: `${conceptName} ${tx.transactionNumber} - ${bankLabel}`,
+        type: 'ajuste',
+        reference: tx.transactionNumber,
+        createdBy: 'Sistema',
+        lines: [
+          {
+            accountCode: chargeAccount,
+            debit: amount,
+            credit: 0,
+            description: `${conceptName} ${tx.transactionNumber}`,
+          },
+          {
+            accountCode: bankAccountCode,
+            debit: 0,
+            credit: amount,
+            description: `Cargo bancario ${bankLabel}`,
+          },
+        ],
       },
       manager,
     );
@@ -2726,10 +3115,13 @@ export class FinanceService {
    * Liquidación registrada con los datos del documento. La de cobro no lleva
    * contrapartida (acredita la 135); la de pago sí. Las antiguas no los tienen.
    */
-  private hasCashSettlementDoc(cm: Pick<CashMovement, 'documentType' | 'counterpartAccount' | 'receiptNumber'>): boolean {
-    return cm.documentType === 'liquidacion_cobro'
-      ? !!String(cm.receiptNumber ?? '').trim()
-      : !!String(cm.counterpartAccount ?? '').trim();
+    private hasCashSettlementDoc(cm: Pick<CashMovement, 'documentType' | 'counterpartAccount' | 'receiptNumber'>): boolean {
+    // Ambas liquidaciones guardan el Nro. de documento; las de pago antiguas
+    // además tienen la contrapartida.
+    return (
+      !!String(cm.receiptNumber ?? '').trim() ||
+      !!String(cm.counterpartAccount ?? '').trim()
+    );
   }
 
     private async regenerateReceivablePaymentVoucher(
@@ -3058,6 +3450,9 @@ export class FinanceService {
       const wasBankTransfer = !wasOpeningEntry && tx.counterpartConceptCode === BANK_TRANSFER_CONCEPT;
       const wasAdvance = !wasOpeningEntry && ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const wasCashDeposit = !wasOpeningEntry && tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT;
+      const wasPayrollFee = !wasOpeningEntry && EXPENSE_FEE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
+      const wasBankCharge = !wasOpeningEntry && BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
+      const wasPettyFund = !wasOpeningEntry && PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const previousCounterpartyBank = tx.counterpartyBank;
       // Datos que determinan el comprobante contable propio del movimiento
       // (Carga Inicial y pago en línea); si cambian, el comprobante se regenera.
@@ -3098,8 +3493,12 @@ export class FinanceService {
           this.assertConceptAllowedInBank(concept, tx.transactionType);
           tx.counterpartConceptCode = concept.code;
         }
-        tx.counterpartyAccount = null;
-        if (data.counterpartyName !== undefined) tx.counterpartyName = data.counterpartyName;
+                tx.counterpartyAccount = null;
+        // Concepto 30: la cuenta de contrapartida queda fijada en la 835-0010.
+        if (BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '')) {
+          tx.counterpartyAccount = await this.bankChargeAccountCode(companyId);
+        }
+        if (data.counterpartyName !== undefined) tx.counterpartyName = data.counterpartyName; tx.counterpartyName = data.counterpartyName;
         if (
           tx.counterpartConceptCode &&
           !String(tx.counterpartyName ?? '').trim()
@@ -3119,6 +3518,9 @@ export class FinanceService {
 
       // Conceptos con cuenta de ingreso: el monto al banco es el neto (ingreso - comisión).
       const isOnlinePayment = !isOpeningEntry && INCOME_ACCOUNT_CONCEPTS.has(tx.counterpartConceptCode ?? '');
+      const isPayrollFee = !isOpeningEntry && EXPENSE_FEE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
+      const isBankCharge = !isOpeningEntry && BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
+      const isPettyFund = !isOpeningEntry && PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const isCashDeposit = !isOpeningEntry && tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT;
       if (isOnlinePayment) {
         const merge = (k: string, prev: any) => (data[k] !== undefined ? data[k] : prev);
@@ -3134,8 +3536,21 @@ export class FinanceService {
           },
           tx.counterpartConceptCode ?? '',
         );
-        Object.assign(tx, online);
+                Object.assign(tx, online);
         data.amount = Math.round((online.incomeAmount - online.feeAmount) * 100) / 100;
+      } else if (isPayrollFee) {
+        const merge = (k: string, prev: any) => (data[k] !== undefined ? data[k] : prev);
+        const fee = await this.validateExpenseCommission(companyId, {
+          amount: merge('amount', tx.amount),
+          feeAmount: merge('feeAmount', tx.feeAmount),
+          feeSubaccount: merge('feeSubaccount', tx.feeSubaccount),
+        });
+        Object.assign(tx, {
+          incomeAccount: null,
+          incomeAmount: null,
+          incomeSubaccount: null,
+          ...fee,
+        });
       } else {
         Object.assign(tx, { incomeAccount: null, incomeAmount: null, feeAccount: null, feeAmount: null, incomeSubaccount: null, feeSubaccount: null });
       }
@@ -3157,9 +3572,32 @@ export class FinanceService {
             `Este comprobante generó el egreso ${linkedDepositCm.movementNumber} en Caja; no puede cambiar el concepto. Anúlelo y regístrelo de nuevo`,
           );
         }
-        if (data.cashRegisterId && data.cashRegisterId !== linkedDepositCm.cashRegisterId) {
+                if (data.cashRegisterId && data.cashRegisterId !== linkedDepositCm.cashRegisterId) {
           throw new BadRequestException(
             'El fondo origen del depósito no se cambia; anule el comprobante y regístrelo de nuevo',
+          );
+        }
+      }
+
+      // Concepto 35: ingreso de Caja que este fondeo generó en el fondo.
+      const linkedPettyCm = wasPettyFund
+        ? await cmRepo.findOne({
+            where: {
+              companyId,
+              documentType: 'otros_cobros',
+              documentNumber: tx.transactionNumber,
+            },
+          })
+        : null;
+      if (linkedPettyCm && linkedPettyCm.status !== 'cancelled') {
+        if (!isPettyFund) {
+          throw new BadRequestException(
+            `Este comprobante generó el cobro ${linkedPettyCm.movementNumber} en Caja; no puede cambiar el concepto. Anúlelo y regístrelo de nuevo`,
+          );
+        }
+        if (data.cashRegisterId && data.cashRegisterId !== linkedPettyCm.cashRegisterId) {
+          throw new BadRequestException(
+            'El fondo destino del fondeo no se cambia; anule el comprobante y regístrelo de nuevo',
           );
         }
       }
@@ -3342,23 +3780,75 @@ export class FinanceService {
         }
       }
 
+           // Concepto 35: el ingreso de Caja sigue al comprobante (importe y fecha);
+      // si aún no existía se crea con el fondo elegido.
+      let pettyFund: CashRegister | null = null;
+      let pettyBank: BankAccount | null = null;
+      let pettyCreated = false;
+      let pettyCm = linkedPettyCm;
+      if (isPettyFund) {
+               if (!pettyCm && data.cashRegisterId) {
+          const fund = await this.findOpenCashRegisterFor(companyId, data.cashRegisterId, null, manager);
+          const bank = await manager
+            .getRepository(BankAccount)
+            .findOneBy({ id: savedTx.bankAccountId, companyId });
+          pettyCm = await this.createPettyFundMovement(
+            companyId, savedTx, bank!, fund, manager,
+          );
+          savedTx.cashRegisterId = fund.id;
+          await txRepo.save(savedTx);
+          pettyCreated = true;
+        }
+        if (pettyCm && pettyCm.status !== 'cancelled') {
+          const cmCr = await this.findOpenCashRegisterFor(
+            companyId, pettyCm.cashRegisterId, null, manager,
+          );
+          const dAmount = Number(savedTx.amount) - Number(pettyCm.amount);
+          if (Math.abs(dAmount) >= 0.005) {
+            await this.shiftCashBalances(cmCr, pettyCm, dAmount, true, manager);
+            const fresh = await cmRepo.findOne({ where: { id: pettyCm.id, companyId } });
+            if (fresh) pettyCm.balanceAfter = fresh.balanceAfter;
+            pettyCm.amount = Number(savedTx.amount);
+          }
+          pettyCm.movementDate = new Date(savedTx.transactionDate);
+          await cmRepo.save(pettyCm);
+          pettyFund = cmCr;
+        }
+        if (!pettyFund && savedTx.cashRegisterId) {
+          pettyFund = await manager
+            .getRepository(CashRegister)
+            .findOne({ where: { id: savedTx.cashRegisterId, companyId } });
+        }
+        if (pettyFund) {
+          pettyBank =
+            (await manager
+              .getRepository(BankAccount)
+              .findOneBy({ id: savedTx.bankAccountId, companyId })) || null;
+        }
+      } 
+
       // Carga Inicial, pago en línea, transferencias, anticipos y depósito de
       // efectivo: mantener el comprobante contable alineado con el banco.
-      const hadOwnVoucher = wasOpeningEntry || wasOnlinePayment || wasBankTransfer || wasAdvance || wasCashDeposit;
-      const hasOwnVoucher = isOpeningEntry || isOnlinePayment || isBankTransfer || isAdvance || isCashDeposit;
+      const hadOwnVoucher = wasOpeningEntry || wasOnlinePayment || wasPayrollFee || wasBankTransfer || wasAdvance || wasCashDeposit || wasBankCharge || wasPettyFund ;
+      const hasOwnVoucher = isOpeningEntry || isOnlinePayment || isPayrollFee || isBankTransfer || isAdvance || isCashDeposit || isBankCharge || isPettyFund ;
       if (
         (hadOwnVoucher || hasOwnVoucher) &&
-        (voucherSnapshot(savedTx) !== previousSnapshot || depositCreated)
+        (voucherSnapshot(savedTx) !== previousSnapshot || depositCreated || pettyCreated)
       ) {
         await this.cancelSourceVouchers(companyId, savedTx.id, `BankTransaction ${savedTx.transactionNumber}`, manager);
         if (isOpeningEntry) await this.createOpeningEntryVoucher(companyId, savedTx, manager);
         if (isOnlinePayment) await this.createOnlinePaymentVoucher(companyId, savedTx, manager);
+        if (isPayrollFee) await this.createPayrollSettlementVoucher(companyId, savedTx, manager);
+        if (isBankCharge) await this.createBankChargeVoucher(companyId, savedTx, manager);
         if (isAdvance) await this.createAdvanceVoucher(companyId, savedTx, manager);
         if (isBankTransfer && transferCounterpart && transferNewBank) {
           await this.createBankTransferVoucher(companyId, savedTx, transferNewBank, transferCounterpart, manager);
         }
-        if (isCashDeposit && depositFund && depositBank) {
+                if (isCashDeposit && depositFund && depositBank) {
           await this.createCashDepositVoucher(companyId, savedTx, depositBank, depositFund, manager);
+        }
+        if (isPettyFund && pettyFund && pettyBank) {
+          await this.createPettyFundVoucher(companyId, savedTx, pettyBank, pettyFund, manager);
         }
       }
 
@@ -3614,7 +4104,16 @@ if (
           await txRepo.remove(linked);
         }
       }
-      if (tx.transactionCode === OPENING_ENTRY_CODE || INCOME_ACCOUNT_CONCEPTS.has(tx.counterpartConceptCode ?? '') || tx.counterpartConceptCode === BANK_TRANSFER_CONCEPT || tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT || (tx.counterpartConceptCode ? ADVANCE_CONCEPTS.has(tx.counterpartConceptCode) : false)) {
+              if (
+        tx.transactionCode === OPENING_ENTRY_CODE ||
+        INCOME_ACCOUNT_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        EXPENSE_FEE_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        tx.counterpartConceptCode === BANK_TRANSFER_CONCEPT ||
+        tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT ||
+        ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '')
+      ) {
         await this.cancelSourceVouchers(companyId, tx.id, `BankTransaction ${tx.transactionNumber}`, manager);
       }
       // Concepto 24 registrado en Banco: se anula también el egreso de Caja
@@ -3625,6 +4124,20 @@ if (
             companyId,
             cashRegisterId: tx.cashRegisterId,
             documentType: 'deposito_cuenta',
+            documentNumber: tx.transactionNumber,
+          },
+        });
+        if (linkedCm && linkedCm.status !== 'cancelled') {
+          await this.cancelCashMovementInTx(companyId, linkedCm, manager);
+        }
+      }
+            // Concepto 35 registrado en Banco: se anula también el "Otros cobros" de Caja.
+      if (tx.counterpartConceptCode === PETTY_FUND_CONCEPT && tx.cashRegisterId) {
+        const linkedCm = await manager.getRepository(CashMovement).findOne({
+          where: {
+            companyId,
+            cashRegisterId: tx.cashRegisterId,
+            documentType: 'otros_cobros',
             documentNumber: tx.transactionNumber,
           },
         });
@@ -3702,9 +4215,12 @@ if (
       // 1) Comprobante contable propio (Carga Inicial, pago en línea,
       //    transferencia, anticipo, depósito de efectivo): se anula
       //    registrando su estado previo.
-      if (
+            if (
         tx.transactionCode === OPENING_ENTRY_CODE ||
         INCOME_ACCOUNT_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        EXPENSE_FEE_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
+        PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
         tx.counterpartConceptCode === BANK_TRANSFER_CONCEPT ||
         tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT ||
         ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '')
@@ -3807,6 +4323,23 @@ if (
             companyId,
             cashRegisterId: tx.cashRegisterId,
             documentType: 'deposito_cuenta',
+            documentNumber: tx.transactionNumber,
+          },
+        });
+        if (linkedCm && linkedCm.status !== 'cancelled') {
+          await this.cancelCashMovementInTx(companyId, linkedCm, manager);
+          snapshot.cashMovements.push({ id: linkedCm.id });
+          tx.cancelSnapshot = snapshot;
+          await txRepo.save(tx);
+        }
+      }
+            // Concepto 35 registrado en Banco: se anula también el "Otros cobros" de Caja.
+      if (tx.counterpartConceptCode === PETTY_FUND_CONCEPT && tx.cashRegisterId) {
+        const linkedCm = await manager.getRepository(CashMovement).findOne({
+          where: {
+            companyId,
+            cashRegisterId: tx.cashRegisterId,
+            documentType: 'otros_cobros',
             documentNumber: tx.transactionNumber,
           },
         });
@@ -5694,11 +6227,13 @@ private sameIdSet(a: string[], b: string[]): boolean {
     existingNumber?: string | null,
   ) {
     const isReceipt = kind === 'recibo_ingreso';
-    const isOther = kind === 'otros_cobros';
-    // La liquidación de cobro acredita la cuenta por cobrar (135) de la obligación: no lleva contrapartida.
-    const needsCounterpart = kind !== 'liquidacion_cobro';
+    const isOther = kind === 'otros_cobros' || kind === 'otros_pagos';
+    const isExpenseDoc = kind === 'otros_pagos' || kind === 'liquidacion_pago';
+    // Las liquidaciones no llevan contrapartida: la cuenta la da la obligación
+    // (135 en cobro, la accountCode de la CxP en pago).
+    const needsCounterpart = kind !== 'liquidacion_cobro' && kind !== 'liquidacion_pago';
     const required: [string, string][] = [
-      ['counterpartyName', kind === 'liquidacion_pago' ? 'el proveedor, cliente o trabajador' : 'el cliente o trabajador'],
+      ['counterpartyName', isExpenseDoc ? 'el proveedor o el trabajador' : 'el cliente o trabajador'],
       ...(isReceipt ? ([['deliveredBy', 'quién entrega el efectivo']] as [string, string][]) : []),
       ...(isOther ? ([['performedBy', 'quién elabora el documento']] as [string, string][]) : []),
       ['issueDate', 'la fecha de emisión'],
@@ -5804,9 +6339,28 @@ private sameIdSet(a: string[], b: string[]): boolean {
     const sub = cm.counterpartSubaccount
       ? await manager.getRepository(Account).findOneBy({ companyId, code: cm.counterpartSubaccount })
       : null;
-    const typeLabel = cm.documentType === 'otros_cobros' ? 'Otros cobros' : 'Recibo de ingreso';
+        const typeLabel =
+      cm.documentType === 'otros_cobros' ? 'Otros cobros'
+      : cm.documentType === 'otros_pagos' ? 'Otros pagos'
+      : 'Recibo de ingreso';
     const label = `${typeLabel} ${cm.receiptNumber || cm.movementNumber}`;
     const party = cm.counterpartyName || null;
+    // En egresos (Otros pagos) la contrapartida se debita y la caja se acredita.
+    const isExpense = cm.movementType === 'expense';
+    const counterpartLine = {
+      accountCode: cm.counterpartAccount,
+      debit: isExpense ? amount : 0,
+      credit: isExpense ? 0 : amount,
+      description: cm.description || label,
+      reference: party,
+      ...(sub ? { subaccountCode: sub.code, subaccountName: sub.name } : {}),
+    };
+    const cashLine = {
+      accountCode: cashAccount,
+      debit: isExpense ? 0 : amount,
+      credit: isExpense ? amount : 0,
+      description: `${label} - ${cr.registerName}`,
+    };
 
     await this.voucherService.createVoucherFromModule(
       companyId,
@@ -5815,30 +6369,14 @@ private sameIdSet(a: string[], b: string[]): boolean {
       {
         date: new Date(cm.movementDate).toISOString().split('T')[0],
         description: `${label}${party ? ` - ${party}` : ''}`,
-        type: 'recibo',
+        type: isExpense ? 'otro' : 'recibo',
         reference: cm.movementNumber,
         createdBy: cm.receivedBy || cm.performedBy || 'Sistema',
-        lines: [
-          {
-            accountCode: cashAccount,
-            debit: amount,
-            credit: 0,
-            description: `${label} - ${cr.registerName}`,
-          },
-          {
-            accountCode: cm.counterpartAccount,
-            debit: 0,
-            credit: amount,
-            description: cm.description || label,
-            reference: party,
-            ...(sub ? { subaccountCode: sub.code, subaccountName: sub.name } : {}),
-          },
-        ],
+        lines: isExpense ? [counterpartLine, cashLine] : [cashLine, counterpartLine],
       },
       manager,
     );
   }
-
   // ── Edición y anulación de comprobantes de caja ──
 
   /** Tipos que arrastran otra operación y no pueden convertirse en otro tipo al editar. */
@@ -6370,49 +6908,70 @@ private sameIdSet(a: string[], b: string[]): boolean {
   // ── CONCILIACIÓN BANCARIA ──
   // ══════════════════════════════════════════════════════════
 
-  async createReconciliation(companyId: number, data: any) {
-    const bank = await this.bankRepo.findOneBy({ id: data.bankAccountId, companyId });
-    if (!bank) throw new NotFoundException('Cuenta bancaria no encontrada');
+    async createReconciliation(companyId: number, data: any) {
+    return this.dataSource.transaction(async (manager) => {
+      const bank = await manager.getRepository(BankAccount).findOneBy({ id: data.bankAccountId, companyId });
+      if (!bank) throw new NotFoundException('Cuenta bancaria no encontrada');
 
-    const bookBalance = Number(bank.balance);
-    const statementBalance = Number(data.statementBalance);
-    const depositsInTransit = Number(data.depositsInTransit || 0);
-    const outstandingChecks = Number(data.outstandingChecks || 0);
-    const bankCharges = Number(data.bankCharges || 0);
-    const interestEarned = Number(data.interestEarned || 0);
+      // Sin ajustes manuales: se comparan directo el saldo inicial del libro
+      // y el saldo final del estado de cuenta.
+      const bookBalance = Number(bank.balance);
+      const statementBalance = Number(data.statementBalance);
 
-    const adjustedStatement = statementBalance + depositsInTransit - outstandingChecks;
-    const adjustedBook = bookBalance - bankCharges + interestEarned;
-    const difference = Math.abs(adjustedStatement - adjustedBook);
+      const statementNumber = await this.sequenceService.nextFormatted(
+        companyId,
+        'bank-statement',
+        'EC',
+        { manager },
+      );
 
-    const statementNumber = await this.sequenceService.nextFormatted(
-      companyId,
-      'bank-statement',
-      'EC',
-    );
+      const reconciliation = await manager.getRepository(BankReconciliation).save(
+        manager.getRepository(BankReconciliation).create({
+          companyId,
+          statementNumber,
+          bankAccountId: data.bankAccountId,
+          reconciliationDate: data.reconciliationDate,
+          statementBalance,
+          bookBalance,
+          adjustedStatementBalance: statementBalance,
+          adjustedBookBalance: bookBalance,
+          difference: Math.abs(statementBalance - bookBalance),
+          depositsInTransit: 0,
+          outstandingChecks: 0,
+          bankCharges: 0,
+          interestEarned: 0,
+          notes: null,
+          reconciledBy: data.reconciledBy || 'Sistema',
+          status: Math.abs(statementBalance - bookBalance) < 0.01 ? 'reconciled' : 'difference',
+        }),
+      );
 
-    const reconciliation = this.reconciliationRepo.create({
-      companyId,
-      statementNumber,
-      bankAccountId: data.bankAccountId,
-      reconciliationDate: data.reconciliationDate,
-      statementBalance,
-      bookBalance,
-      adjustedStatementBalance: adjustedStatement,
-      adjustedBookBalance: adjustedBook,
-      difference,
-      depositsInTransit,
-      outstandingChecks,
-      bankCharges,
-      interestEarned,
-      notes: data.notes,
-      reconciledBy: data.reconciledBy || 'Sistema',
-      status: difference < 0.01 ? 'reconciled' : 'difference',
+      // Marcar como conciliados los movimientos del extracto seleccionados.
+      const txIds: string[] = Array.isArray(data.transactionIds)
+        ? data.transactionIds.filter(Boolean)
+        : [];
+      if (txIds.length) {
+        const txRepo = manager.getRepository(BankTransaction);
+        const txs = await txRepo.find({
+          where: { companyId, bankAccountId: bank.id, id: In(txIds) },
+        });
+        for (const tx of txs) {
+          tx.reconciled = true;
+          tx.reconciliationDate = String(data.reconciliationDate).substring(0, 10);
+          tx.reconciliationNotes = statementNumber;
+        }
+        await txRepo.save(txs);
+      }
+
+      bank.isReconciled = true;
+      bank.lastReconciliationDate = String(data.reconciliationDate).substring(0, 10);
+      bank.reconciliationBalance = statementBalance;
+      await manager.getRepository(BankAccount).save(bank);
+
+      return reconciliation;
     });
-
-    return this.reconciliationRepo.save(reconciliation);
   }
-
+  
   async getReconciliations(companyId: number, bankAccountId?: string) {
     const where: any = { companyId };
     if (bankAccountId) where.bankAccountId = bankAccountId;

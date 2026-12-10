@@ -350,12 +350,12 @@
             </div>
           }
           <div>
-            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isOtherCollection ? 'Cuenta a debitar' : 'Cuenta' }}</label>
+            <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ isOtherCollection ? 'Cuenta a debitar' : isOtherPayment ? 'Cuenta a acreditar' : 'Cuenta' }}</label>
             <input [value]="cashAccountLabel()" readonly [title]="'Cuenta de efectivo de la caja que se ' + (isIncome ? 'debita' : 'acredita')"
                    class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 dark:text-white text-sm" />
           </div>
         }
-        @if (!isOtherCollection || isUsdRegister()) {
+        @if ((!isOtherCollection && !isOtherPayment) || isUsdRegister()) {
         <div>
           <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tasa{{ isUsdRegister() ? ' *' : '' }}</label>
           @if (isUsdRegister()) {
@@ -373,7 +373,7 @@
           <input value="Automático al guardar" readonly
                  class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 text-sm italic" />
         </div>
-        @if (isOtherCollection) {
+        @if (isOtherCollection || isOtherPayment) {
           <div>
             <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Elaborado por *</label>
             <input [(ngModel)]="form.performedBy" name="performedBy"
@@ -399,7 +399,7 @@
                    class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
           </div>
         }
-        @if (!isCollection) {
+                @if (!isCollection && !isPaymentSettlement) {
         <div class="relative">
           <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta de contrapartida *</label>
           <input [(ngModel)]="counterpartQuery" name="counterpartQuery" (focus)="counterpartDrop.set(true)" (blur)="onCounterpartBlur('form')"

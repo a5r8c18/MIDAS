@@ -13,7 +13,7 @@ import { SupplierQuickCreateComponent } from '../../../shared/components/quick-c
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 
-type DocumentKind = 'recibo_ingreso' | 'otros_cobros' | 'liquidacion_cobro' | 'liquidacion_pago';
+type DocumentKind = 'recibo_ingreso' | 'otros_cobros' | 'otros_pagos' | 'liquidacion_cobro' | 'liquidacion_pago';
 type ThirdPartyType = 'customer' | 'supplier' | 'employee';
 
 @Component({
@@ -84,6 +84,10 @@ export class CashMovementsComponent implements OnInit {
     return this.isIncome && this.form.documentType === 'otros_cobros';
   }
 
+  get isOtherPayment(): boolean {
+    return !this.isIncome && this.form.documentType === 'otros_pagos';
+  }
+
   get isPaymentSettlement(): boolean {
     return !this.isIncome && this.form.documentType === 'liquidacion_pago';
   }
@@ -95,12 +99,12 @@ export class CashMovementsComponent implements OnInit {
 
   /** Tipos con datos de documento y cuenta de contrapartida. */
   get hasDocumentFields(): boolean {
-    return this.isReceipt || this.isOtherCollection || this.isDocumentSettlement;
+    return this.isReceipt || this.isOtherCollection || this.isOtherPayment || this.isDocumentSettlement;
   }
 
   /** Tipo de documento del formulario, para validar con las reglas de cada uno. */
   private documentKind(type: string): DocumentKind {
-    return ['liquidacion_cobro', 'liquidacion_pago', 'otros_cobros'].includes(type)
+    return ['liquidacion_cobro', 'liquidacion_pago', 'otros_cobros', 'otros_pagos'].includes(type)
       ? (type as DocumentKind)
       : 'recibo_ingreso';
   }
@@ -142,10 +146,12 @@ export class CashMovementsComponent implements OnInit {
     return this.isIncome ? 'customer' : 'supplier';
   }
 
-  thirdPartyOptions(): { value: ThirdPartyType; label: string }[] {
-    return this.isIncome
-      ? [{ value: 'customer', label: 'Cliente' }, { value: 'employee', label: 'Empleado' }]
-      : [{ value: 'supplier', label: 'Proveedor' }, { value: 'customer', label: 'Cliente' }, { value: 'employee', label: 'Empleado' }];
+    thirdPartyOptions(): { value: ThirdPartyType; label: string }[] {
+    if (this.isIncome) {
+      return [{ value: 'customer', label: 'Cliente' }, { value: 'employee', label: 'Empleado' }];
+    }
+    // Liquidación de pago: la obligación solo puede ser de proveedor o trabajador.
+    return [{ value: 'supplier', label: 'Proveedor' }, { value: 'employee', label: 'Empleado' }];
   }
 
   setThirdPartyType(kind: ThirdPartyType): void {
@@ -157,8 +163,9 @@ export class CashMovementsComponent implements OnInit {
   }
 
   /** Tipo de tercero efectivo: el elegido en los comprobantes con documento, o el del sentido. */
-  private get partyKind(): ThirdPartyType {
-    return this.hasDocumentFields ? this.thirdPartyType : this.defaultThirdParty();
+    private get partyKind(): ThirdPartyType {
+    const kind = this.hasDocumentFields ? this.thirdPartyType : this.defaultThirdParty();
+    return this.isPaymentSettlement && kind === 'customer' ? 'supplier' : kind;
   }
 
   /** Lista del buscador según el tipo de tercero. */
@@ -236,14 +243,14 @@ export class CashMovementsComponent implements OnInit {
   private receiptError(r: any, kind: DocumentKind = 'recibo_ingreso'): string | null {
     const isReceipt = kind === 'recibo_ingreso';
     if (!r.counterpartyName?.trim()) {
-      return kind === 'liquidacion_pago' ? 'Indique el proveedor, cliente o trabajador' : 'Indique el cliente o trabajador';
+            return kind === 'liquidacion_pago' || kind === 'otros_pagos' ? 'Indique el proveedor o el trabajador' : 'Indique el cliente o trabajador';
     }
     if (this.isUsdRegister() && !(Number(r.exchangeRate) > 1)) return 'La caja es en USD: indique la tasa de cambio';
     if (isReceipt && !r.deliveredBy?.trim()) return 'Indique quién entrega el efectivo';
-    if (kind === 'otros_cobros' && !r.performedBy?.trim()) return 'Indique quién elabora el documento';
+    if ((kind === 'otros_cobros' || kind === 'otros_pagos') && !r.performedBy?.trim()) return 'Indique quién elabora el documento';
     if (!r.issueDate) return 'Indique la fecha de emisión';
     if (isReceipt && !r.receivedBy?.trim()) return 'Indique quién recibe el efectivo';
-    if (kind === 'liquidacion_cobro') return null;
+        if (kind === 'liquidacion_cobro' || kind === 'liquidacion_pago') return null;
     if (!r.counterpartAccount) return 'Seleccione la cuenta de contrapartida';
     if (!r.counterpartSubaccount && this.counterpartSubOptions(r.counterpartAccount).length) {
       return `La cuenta ${r.counterpartAccount} tiene subcuentas: seleccione una`;
@@ -252,8 +259,8 @@ export class CashMovementsComponent implements OnInit {
   }
 
   private receiptPayload(r: any) {
-    // La liquidación de cobro acredita la 135 de la obligación: sin contrapartida.
-    const noCounterpart = r.documentType === 'liquidacion_cobro';
+        // Las liquidaciones no llevan contrapartida: la cuenta la da la obligación.
+    const noCounterpart = r.documentType === 'liquidacion_cobro' || r.documentType === 'liquidacion_pago';
     return {
       exchangeRate: this.isUsdRegister() ? Number(r.exchangeRate) : 1,
       deliveredBy: r.deliveredBy,
@@ -265,9 +272,9 @@ export class CashMovementsComponent implements OnInit {
     };
   }
 
-  /** La Liquidación de documentos de cobro no pide cuenta de contrapartida. */
+   /** Las liquidaciones de cobro y de pago no piden cuenta de contrapartida: la da la obligación. */
   get isEditReceivableSettlement(): boolean {
-    return this.editForm.documentType === 'liquidacion_cobro';
+    return this.editForm.documentType === 'liquidacion_cobro' || this.editForm.documentType === 'liquidacion_pago';
   }
 
   /** Tipos de comprobante de caja por sentido. */
@@ -487,7 +494,7 @@ export class CashMovementsComponent implements OnInit {
     if (this.hasDocumentFields) {
       this.form.concept = '';
       if (this.isReceipt && !this.form.receivedBy) this.form.receivedBy = this.selectedRegister()?.responsibleName || '';
-      if (this.isOtherCollection && !this.form.performedBy) this.form.performedBy = this.currentUserName();
+      if ((this.isOtherCollection || this.isOtherPayment) && !this.form.performedBy) this.form.performedBy = this.currentUserName();
     } else {
       Object.assign(this.form, this.emptyReceipt());
       this.counterpartQuery = '';
@@ -856,7 +863,7 @@ export class CashMovementsComponent implements OnInit {
   }
 
   get isEditOther(): boolean {
-    return this.editForm.documentType === 'otros_cobros';
+    return this.editForm.documentType === 'otros_cobros' || this.editForm.documentType === 'otros_pagos';
   }
 
   get isEditDocument(): boolean {
@@ -893,7 +900,7 @@ export class CashMovementsComponent implements OnInit {
    */
   editDocumentTypes(): { value: string; label: string }[] {
     const current = this.editForm.documentType;
-    const ownVoucher = ['recibo_ingreso', 'otros_cobros'];
+    const ownVoucher = ['recibo_ingreso', 'otros_cobros', 'otros_pagos'];
     if (ownVoucher.includes(current)) return [{ value: current, label: this.documentTypeLabel(current) }];
     const list = this.documentTypes.filter(
       (t) => !CashMovementsComponent.LINKED_TYPES.includes(t.value) && !ownVoucher.includes(t.value),

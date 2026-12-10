@@ -58,8 +58,9 @@ import { CommonModule } from '@angular/common';
           @if (showConfirm) {
             <button
               (click)="onConfirm()"
+              [disabled]="confirmDisabled"
               [ngClass]="confirmButtonClass"
-              class="px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors shadow-sm hover:shadow-md"
+              class="px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-sm"
             >
               {{ confirmText }}
             </button>
@@ -81,6 +82,7 @@ export class ModalComponent {
   @Input() maxWidthClass = 'max-w-md';
   @Input() showConfirm = true;
   @Input() hideActions = false;
+  @Input() confirmDisabled = false;  
 
   @Output() closeEvent = new EventEmitter<void>();
   @Output() confirmEvent = new EventEmitter<void>();

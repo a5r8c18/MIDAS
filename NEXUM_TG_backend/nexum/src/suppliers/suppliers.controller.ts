@@ -15,6 +15,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
 import { UserRole } from '../entities/user.entity';
 import { getCompanyId } from '../common/get-company-id';
+import { CreateSupplierDto, UpdateSupplierDto } from './dto/supplier.dto';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.SUPERADMIN, UserRole.ADMIN, UserRole.USER)
@@ -45,15 +46,15 @@ export class SuppliersController {
   }
 
   @Post()
-  create(@Req() req: Request, @Body() body: any) {
+  create(@Req() req: Request, @Body() body: CreateSupplierDto) {
     return this.suppliersService.create(getCompanyId(req), body);
   }
 
-  @Put(':id')
+   @Put(':id')
   update(
     @Req() req: Request,
     @Param('id') id: string,
-    @Body() body: any,
+    @Body() body: UpdateSupplierDto,
   ) {
     return this.suppliersService.update(getCompanyId(req), id, body);
   }

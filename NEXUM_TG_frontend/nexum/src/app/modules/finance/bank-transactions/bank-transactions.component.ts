@@ -111,6 +111,10 @@ export class BankTransactionsComponent implements OnInit {
   get isCashDeposit(): boolean {
     return this.isIncome && !this.isOpeningEntry && this.form.counterpartConceptCode === '24';
   }
+  
+  get isPettyFund(): boolean {
+    return !this.isIncome && !this.isOpeningEntry && this.form.counterpartConceptCode === '35';
+  }
 
   depositFundOptions = computed(() => {
     const currency = this.selectedBank()?.currency || 'CUP';
@@ -282,19 +286,19 @@ export class BankTransactionsComponent implements OnInit {
     this.form.incomeAccount = this.defaultIncomeAccount;
     this.form.incomeSubaccount = '';
     this.form.feeSubaccount =
-      this.isOnlinePayment && this.feeSubaccountOptions().some((o) => o.value === '835-0010') ? '835-0010' : '';
+      (this.isOnlinePayment || this.isPayrollFee) && this.feeSubaccountOptions().some((o) => o.value === '835-0010') ? '835-0010' : '';
     this.form.incomeAmount = 0;
-    this.form.feeAccount = this.isOnlinePayment ? '835' : '';
+    this.form.feeAccount = this.isOnlinePayment || this.isPayrollFee ? '835' : '';
     this.form.feeAmount = 0;
-    if (!this.isCashDeposit && !this.editingTx()?.cashRegisterId) {
+    if (!this.isCashDeposit && !this.isPettyFund && !this.editingTx()?.cashRegisterId) {
       this.form.cashRegisterId = '';
     }
     // 19 → 900 fija; 33 → 920 fija; 22 → 950 propuesta; 23 → libre.
     this.incomeAccountQuery = this.isFixedIncomeAccount
       ? this.fixedIncomeAccountCode
       : this.accountingAccountLabel(this.form.incomeAccount);
-    this.feeAccountQuery = this.isOnlinePayment ? '835' : '';
-       if (this.isAdvanceCollection) {
+    this.feeAccountQuery = this.isOnlinePayment || this.isPayrollFee ? '835' : '';
+    if (this.isAdvanceCollection) {
       this.form.counterpartyAccount = '430';
       this.accountQuery = '430';
     } else if (this.isAdvancePayment) {
@@ -302,13 +306,16 @@ export class BankTransactionsComponent implements OnInit {
       this.form.counterpartyAccount = this.ADVANCE_PAYMENT_ACCOUNT;
       this.accountQuery = this.ADVANCE_PAYMENT_ACCOUNT;
       this.form.advanceDebitSubaccount = '';
-    } else if (
+        } else if (
       this.form.counterpartyAccount === '430' ||
       this.form.counterpartyAccount === this.ADVANCE_PAYMENT_ACCOUNT
     ) {
       this.form.counterpartyAccount = '';
       this.accountQuery = '';
       this.form.advanceDebitSubaccount = '';
+    }
+    if (this.isStateBudgetSettlement && !this.editingTx()) {
+      this.form.counterpartyName = 'Presupuesto del Estado (ONAT)';
     }
   }
 
@@ -600,8 +607,37 @@ export class BankTransactionsComponent implements OnInit {
     return { label: 'Pendiente', css: 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300' };
   }
 
+    /** Proveedor que usa Finanzas para las CxP del Presupuesto del Estado (las registra RRHH). */
+  private static readonly STATE_BUDGET_SUPPLIER = 'Presupuesto del Estado';
+
   get isPayableSettlement(): boolean {
-    return !this.isIncome && ['21', '47'].includes(this.form.counterpartConceptCode);
+    return !this.isIncome && ['21', '32', '47'].includes(this.form.counterpartConceptCode);
+  }
+ 
+    /** Concepto 36 — Liquidaciones de nómina: débito fijo a la 455 + comisión opcional en la 835. */
+  get isPayrollFee(): boolean {
+    return !this.isIncome && this.form.counterpartConceptCode === '36';
+  }
+
+  /** Total que sale del banco: nómina + comisión (espejo del neto del concepto 19). */
+  get payrollBankTotal(): number {
+    return Math.round((Number(this.form.amount || 0) + Number(this.form.feeAmount || 0)) * 100) / 100;
+  }
+
+    /** Concepto 30 — Intereses y Comisiones Bancarias: débito fijo a la 835-0010. */
+  get isBankCharge(): boolean {
+    return !this.isIncome && this.form.counterpartConceptCode === '30';
+  }
+
+  /** Concepto 32 — Oblig. con Presupuesto (sí oblig.): liquida CxP del presupuesto estatal. */
+  get isStateBudgetSettlement(): boolean {
+    return !this.isIncome && this.form.counterpartConceptCode === '32';
+  }
+
+  get payablePartyLabel(): string {
+    return this.isStateBudgetSettlement
+      ? 'Presupuesto del Estado'
+      : this.form.counterpartyName || '';
   }
 
   payables = signal<any[]>([]);
@@ -628,8 +664,10 @@ export class BankTransactionsComponent implements OnInit {
     ) / 100;
   }
   
-  openPayablesModal(): void {
-    const supplierName = this.form.counterpartyName?.trim();
+    openPayablesModal(): void {
+    const supplierName = this.isStateBudgetSettlement
+      ? BankTransactionsComponent.STATE_BUDGET_SUPPLIER
+      : this.form.counterpartyName?.trim();
     if (!supplierName) {
       this.showToast('Indique primero el proveedor', 'error');
       return;
@@ -664,9 +702,9 @@ export class BankTransactionsComponent implements OnInit {
       this.showToast('Seleccione al menos una obligación', 'error');
       return;
     }
-    this.payablesModalOpen.set(false);
+        this.payablesModalOpen.set(false);
     if (!this.form.amount || Number(this.form.amount) <= 0) {
-      this.form.amount = this.receivableAvailable();
+      this.form.amount = this.payableAvailable();
     }
   }
 
@@ -734,7 +772,9 @@ export class BankTransactionsComponent implements OnInit {
             Number(p.amount) || 0,
           ]),
         );
-        const query = tx.counterpartyName?.trim();
+        const query = tx.counterpartConceptCode === '32'
+          ? BankTransactionsComponent.STATE_BUDGET_SUPPLIER
+          : tx.counterpartyName?.trim();
         const all$ = query ? this.financeService.getPayables({ supplierName: query }) : of([]);
         all$.subscribe({
           next: (all) => {
@@ -1212,7 +1252,10 @@ export class BankTransactionsComponent implements OnInit {
       counterpartConceptCode: tx.counterpartConceptCode || '',
       counterpartyAccount: formCounterpartyAccount,
       transactionDate: tx.transactionDate,
-      amount: Number(tx.amount || 0),
+      amount:
+        tx.counterpartConceptCode === '36'
+          ? Math.round((Number(tx.amount || 0) - Number(tx.feeAmount || 0)) * 100) / 100
+          : Number(tx.amount || 0),
       referenceNumber: tx.referenceNumber || '',
       counterpartyName: tx.counterpartyName || '',
       exchangeRate: Number(tx.exchangeRate || 1),
@@ -1397,6 +1440,10 @@ export class BankTransactionsComponent implements OnInit {
         this.showToast('Seleccione el fondo de caja de donde sale el efectivo', 'error');
         return;
       }
+      if (this.isPettyFund && !this.form.cashRegisterId) {
+        this.showToast('Seleccione el fondo de pagos menores que recibe el financiamiento', 'error');
+        return;
+      }
       if (this.isReceivableSettlement && !this.selectedReceivableIds().length) {
   this.showToast('Seleccione la(s) obligación(es) de cobro a liquidar', 'error');
   return;
@@ -1457,6 +1504,17 @@ export class BankTransactionsComponent implements OnInit {
         }
         this.form.amount = this.onlineNetAmount;
       }
+            if (this.isPayrollFee) {
+        const fee = Number(this.form.feeAmount || 0);
+        if (fee < 0) {
+          this.showToast('La comisión no puede ser negativa', 'error');
+          return;
+        }
+        if (fee >= Number(this.form.amount || 0)) {
+          this.showToast('La comisión debe ser menor que el importe de la nómina', 'error');
+          return;
+        }
+      }
     }
 
     if (!this.form.amount || Number(this.form.amount) <= 0 || !this.form.notes?.trim()) {
@@ -1492,11 +1550,11 @@ export class BankTransactionsComponent implements OnInit {
       } else {
         basePayload.counterpartyAccount = null;
       }
-
-      basePayload.counterpartyName = this.form.counterpartyName || null;
-      basePayload.cashRegisterId = this.isCashDeposit
+      basePayload.cashRegisterId = this.isCashDeposit || this.isPettyFund
         ? this.form.cashRegisterId || null
         : null;
+
+      basePayload.counterpartyName = this.form.counterpartyName || null;
 
       if (this.isAdvanceCollection) {
         basePayload.incomeSubaccount = this.form.incomeSubaccount || null;
@@ -1514,10 +1572,20 @@ export class BankTransactionsComponent implements OnInit {
         basePayload.incomeAmount = null;
         basePayload.feeAccount = null;
         basePayload.feeAmount = null;
+              if (this.isPayrollFee) {
+        // El banco paga nómina + comisión: `amount` es el total del cargo.
+        basePayload.amount = this.payrollBankTotal;
+        basePayload.incomeAccount = null;
+        basePayload.incomeAmount = null;
+        basePayload.incomeSubaccount = null;
+        basePayload.feeAccount = '835';
+        basePayload.feeSubaccount = this.form.feeSubaccount || null;
+        basePayload.feeAmount = Number(this.form.feeAmount || 0);
+      }
       }
 
-      const wasReceivable = ['20', '46'].includes(editing?.counterpartConceptCode ?? '');
-const wasPayable = ['21', '47'].includes(editing?.counterpartConceptCode ?? '');
+const wasReceivable = ['20', '46'].includes(editing?.counterpartConceptCode ?? '');
+const wasPayable = ['21', '32', '47'].includes(editing?.counterpartConceptCode ?? '');
 const isPayableNow = this.isPayableSettlement;
 const isReceivableNow = this.isReceivableSettlement;
 if (wasReceivable || isReceivableNow) {
