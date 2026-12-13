@@ -266,6 +266,11 @@ export class FinanceController {
     return this.financeService.getCashStatistics(getCompanyId(req));
   }
 
+  @Get('cash-registers/fund-reconciliation')
+  getCashFundReconciliation(@Req() req: Request) {
+    return this.financeService.getCashFundReconciliationReport(getCompanyId(req));
+  }  
+
   @Get('cash-registers/:id')
   findOneCashRegister(@Req() req: Request, @Param('id') id: string) {
     return this.financeService.findOneCashRegister(getCompanyId(req), id);
@@ -273,7 +278,10 @@ export class FinanceController {
 
   @Post('cash-registers')
   createCashRegister(@Req() req: Request, @Body() body: any) {
-    return this.financeService.createCashRegister(getCompanyId(req), body);
+    const user = (req as any).user;
+    return this.financeService.createCashRegister(getCompanyId(req), body, {
+      name: user?.name || user?.email,
+    });
   }
 
   @Put('cash-registers/:id')
@@ -281,9 +289,23 @@ export class FinanceController {
     return this.financeService.updateCashRegister(getCompanyId(req), id, body);
   }
 
+  @Post('cash-registers/:id/replenish')
+  replenishCashFund(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
+    return this.financeService.replenishCashFund(getCompanyId(req), id, body);
+  }
+
+  @Put('cash-registers/:id/authorization')
+  @Roles(UserRole.SUPERADMIN, UserRole.ADMIN)
+  updateCashFundAuthorization(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
+    const user = (req as any).user;
+    return this.financeService.updateCashFundAuthorization(getCompanyId(req), id, body, {
+      name: user?.name || user?.email,
+    });
+  }  
+
   @Post('cash-registers/:id/open')
   openCashRegister(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
-    return this.financeService.openCashRegister(getCompanyId(req), id, body?.openingBalance);
+    return this.financeService.openCashRegister(getCompanyId(req), id, body);
   }
 
   @Post('cash-registers/:id/close')

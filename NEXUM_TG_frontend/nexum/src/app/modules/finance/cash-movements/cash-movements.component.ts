@@ -284,14 +284,12 @@ export class CashMovementsComponent implements OnInit {
       { value: 'recibo_ingreso', label: 'Recibo de ingresos' },
       { value: 'liquidacion_cobro', label: 'Liquidación de documentos de cobro' },
       { value: 'otros_cobros', label: 'Otros cobros' },
-      { value: 'transferencia_fondos', label: 'Transferencia entre fondos' },
     ],
     expense: [
       { value: 'liquidacion_pago', label: 'Liquidación de documento de pago' },
       { value: 'deposito_cuenta', label: 'Modelo de depósito en cuenta' },
       { value: 'modelo_dieta', label: 'Modelo de dieta' },
       { value: 'otros_pagos', label: 'Otros pagos' },
-      { value: 'transferencia_fondos', label: 'Transferencia entre fondos' },
     ],
   };
   documentTypes = CashMovementsComponent.DOCUMENT_TYPES[this.type];
@@ -304,6 +302,7 @@ export class CashMovementsComponent implements OnInit {
     cierre: 'Cierre',
     arqueo: 'Arqueo',
     deposito_banco: 'Depósito a banco',
+    transferencia_fondos: 'Transferencia entre fondos',
   };
 
   documentTypeLabel(value: string | null | undefined): string {
@@ -311,6 +310,14 @@ export class CashMovementsComponent implements OnInit {
     const all = [...CashMovementsComponent.DOCUMENT_TYPES.income, ...CashMovementsComponent.DOCUMENT_TYPES.expense];
     return all.find((t) => t.value === value)?.label ?? CashMovementsComponent.LEGACY_DOCUMENT_TYPES[value] ?? value;
   }
+
+  /** Etiqueta del tipo de documento: distingue los recibos de fondo. */
+  movementDocLabel(m: any): string {
+    if (m?.fundReceiptKind) {
+      return m.fundReceiptKind === 'apertura' ? 'Recibo de fondo — Apertura' : 'Recibo de fondo — Reposición';
+    }
+    return this.documentTypeLabel(m?.documentType);
+  }  
 
   // ── Liquidación de documentos de cobro (CxC) / de pago (CxP) ──
   get isSettlement(): boolean {
@@ -837,6 +844,11 @@ export class CashMovementsComponent implements OnInit {
   isTransferMovement(m: any): boolean {
     return m?.documentType === 'transferencia_fondos';
   }
+
+  /** Recibos de fondo (apertura/reposición): generados por el sistema, no se editan. */
+  isFundReceipt(m: any): boolean {
+    return !!m?.fundReceiptKind;
+  }  
 
   isCancelled(m: any): boolean {
     return m?.status === 'cancelled';

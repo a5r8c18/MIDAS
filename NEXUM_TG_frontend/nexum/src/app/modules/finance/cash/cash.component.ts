@@ -58,6 +58,9 @@ export class CashComponent implements OnInit, OnDestroy {
   };
 
   documentTypeLabel(m: any): string {
+    if (m?.fundReceiptKind) {
+      return m.fundReceiptKind === 'apertura' ? 'Recibo de fondo — Apertura' : 'Recibo de fondo — Reposición';
+    }
     return CashComponent.DOCUMENT_LABELS[m.documentType] || m.documentType || (m.movementType === 'opening' ? 'Apertura' : '-');
   }
 
@@ -103,6 +106,8 @@ export class CashComponent implements OnInit, OnDestroy {
   isOpenModal = signal(false);
   isCloseModal = signal(false);
   isAuditModal = signal(false);
+  isReplenishOpen = signal(false);
+  isAuthOpen = signal(false);
 
   selectedRegister = signal<any>(null);
   formError = signal('');
@@ -111,6 +116,9 @@ export class CashComponent implements OnInit, OnDestroy {
   newCashRegister: any = this.emptyFund();
   isEditOpen = signal(false);
   editCashRegister: any = {};
+  banks = signal<any[]>([]);
+  replenishRegister = signal<any>(null);
+  authRegister = signal<any>(null);
 
   // ── Cuenta contable de la caja (Efectivo en Caja 101-108 y sus subcuentas) ──
   accountOptions = signal<any[]>([]);
@@ -180,6 +188,7 @@ export class CashComponent implements OnInit, OnDestroy {
     setTimeout(() => this.accountDrop.set(false), 150);
   }
   openingBalance = 0;
+  openReceipt: any = {};
   physicalBalance = 0;
 
   private refreshSub!: Subscription;
@@ -214,6 +223,10 @@ export class CashComponent implements OnInit, OnDestroy {
       next: (subs: any) => this.subaccounts.set(Array.isArray(subs) ? subs : []),
       error: () => {},
     });
+    this.financeService.getBanks().subscribe({
+      next: (data: any) => this.banks.set(Array.isArray(data) ? data : []),
+      error: () => {},
+    });    
     this.refreshSub = this.notificationService.refresh$.subscribe(() => {
       this.loadData();
     });
@@ -246,10 +259,36 @@ export class CashComponent implements OnInit, OnDestroy {
     return {
       registerCode: '', registerName: '', currency: 'CUP', exchangeRate: 1, fondo: CashComponent.FUND_TYPE,
       account: '', subaccount: '',
+      authorizedAmount: 0, bankAccountId: '', authorizationReference: '',
       openingDate: new Date().toISOString().split('T')[0],
-      cashBalanceCup: 0, bookOpeningBalance: 0, bookBalance: 0,
+        cashBalanceCup: 0, bookOpeningBalance: 0, bookBalance: 0,
+      ...this.emptyReceiptFields(),
     };
   }
+  private emptyReceiptFields() {
+    return {
+      bankDocumentNumber: '',
+      deliveredBy: '',
+      receivedBy: '',
+      issueDate: new Date().toISOString().split('T')[0],
+      description: '',
+    };
+  }
+
+  replenishForm: any = {};
+  authForm: any = {};
+
+  /** Cuentas bancarias activas/no cerradas de la moneda indicada. */
+  bankOptionsFor(currency: string): any[] {
+    return this.banks().filter(
+      (b) => b.status !== 'closed' && (b.currency || 'CUP') === (currency || 'CUP'),
+    );
+  }
+
+  bankLabel(b: any): string {
+    if (!b) return '';
+    return `${b.bankName || ''} · ${b.accountNumber || ''} — ${b.accountName || ''}`.trim();
+  }  
 
   /** En CUP la tasa es siempre 1. */
   onCurrencyChange(target: any): void {
@@ -334,13 +373,41 @@ export class CashComponent implements OnInit, OnDestroy {
       this.formError.set(error);
       return;
     }
+    // Autorización del fondo (Res. 494/2016): obligatoria para crear.
+    if (!(Number(f.authorizedAmount) > 0)) {
+      this.formError.set('Indique el importe autorizado del fondo');
+      return;
+    }
+    if (!f.bankAccountId) {
+      this.formError.set('Seleccione la cuenta bancaria que financia el fondo');
+      return;
+    }
+    if (!f.authorizationReference?.trim()) {
+      this.formError.set('Indique la referencia de la autorización del importe del fondo');
+      return;
+    }
+    // Con saldo inicial se genera el recibo de apertura: exige sus datos.
+    const opening = Number(f.cashBalanceCup) || 0;
+    if (opening > 0) {
+      const missing = [
+        ['bankDocumentNumber', 'el número del documento bancario'],
+        ['deliveredBy', 'quién entrega el efectivo'],
+        ['receivedBy', 'quién recibe el efectivo'],
+        ['issueDate', 'la fecha de emisión'],
+        ['description', 'el comentario'],
+      ].find(([k]) => !String(f[k] ?? '').trim());
+      if (missing) {
+        this.formError.set(`Con saldo inicial indique ${missing[1]}`);
+        return;
+      }
+    }
     this.formError.set('');
     const { account, subaccount, ...fund } = f;
     this.financeService.createCashRegister({
       ...fund,
       accountingAccount: subaccount || account,
       exchangeRate: Number(f.exchangeRate) || 1,
-      cashBalanceCup: Number(f.cashBalanceCup) || 0,
+      cashBalanceCup: opening,
       bookOpeningBalance: Number(f.bookOpeningBalance) || 0,
       bookBalance: Number(f.bookBalance) || 0,
     }).subscribe({
@@ -351,11 +418,13 @@ export class CashComponent implements OnInit, OnDestroy {
       },
       error: (err: any) => this.formError.set(err?.error?.message || 'Error al crear el fondo'),
     });
-  }
+  }  
 
   openOpenModal(register: any): void {
     this.selectedRegister.set(register);
-    this.openingBalance = 0;
+    // Por defecto se reabre con el mismo saldo: no genera recibo.
+    this.openingBalance = Number(register.currentBalance) || 0;
+    this.openReceipt = this.emptyReceiptFields();
     this.formError.set('');
     this.isOpenModal.set(true);
   }
@@ -364,10 +433,35 @@ export class CashComponent implements OnInit, OnDestroy {
     this.isOpenModal.set(false);
     this.selectedRegister.set(null);
     this.formError.set('');
+    this.openReceipt = {};
   }
 
   confirmOpen(): void {
-    this.financeService.openCashRegister(this.selectedRegister()!.id, this.openingBalance || undefined).subscribe({
+    const cr = this.selectedRegister()!;
+    const delta = Math.round((Number(this.openingBalance) - Number(cr.currentBalance)) * 100) / 100;
+    if (delta > 0.009) {
+      // La diferencia se fondea con un recibo de fondo: exige sus datos.
+      const missing = [
+        ['bankDocumentNumber', 'el número del documento bancario'],
+        ['deliveredBy', 'quién entrega el efectivo'],
+        ['receivedBy', 'quién recibe el efectivo'],
+        ['issueDate', 'la fecha de emisión'],
+        ['description', 'el comentario'],
+      ].find(([k]) => !String(this.openReceipt[k] ?? '').trim());
+      if (missing) {
+        this.formError.set(`Para aumentar el saldo indique ${missing[1]}`);
+        return;
+      }
+      if (cr.currency === 'USD' && !(Number(cr.exchangeRate) > 1)) {
+        this.formError.set('La caja es en USD: el recibo usa su tasa de cambio');
+        return;
+      }
+    }
+    this.financeService.openCashRegister(cr.id, {
+      openingBalance: Number(this.openingBalance) || 0,
+      exchangeRate: cr.currency === 'USD' ? Number(cr.exchangeRate) || 1 : undefined,
+      ...(delta > 0.009 ? this.openReceipt : {}),
+    }).subscribe({
       next: () => {
         this.closeOpenModal();
         this.loadData();
@@ -427,6 +521,132 @@ export class CashComponent implements OnInit, OnDestroy {
         }
       },
       error: (err: any) => this.formError.set(err?.error?.message || 'Error al realizar arqueo'),
+    });
+  }
+
+    /** Importe sugerido de reposición: autorizado − saldo. */
+  replenishSuggested(cr: any): number {
+    return Math.round((Number(cr?.authorizedAmount || 0) - Number(cr?.currentBalance || 0)) * 100) / 100;
+  }
+
+  openReplenish(cr: any): void {
+    this.replenishRegister.set(cr);
+    this.replenishForm = {
+      amount: this.replenishSuggested(cr),
+      confirmOverride: false,
+      exchangeRate: Number(cr.exchangeRate) || 1,
+      ...this.emptyReceiptFields(),
+    };
+    if (cr.responsibleName) {
+      this.replenishForm.deliveredBy = cr.responsibleName;
+      this.replenishForm.receivedBy = cr.responsibleName;
+    }
+    this.formError.set('');
+    this.isReplenishOpen.set(true);
+  }
+
+  closeReplenish(): void {
+    this.isReplenishOpen.set(false);
+    this.replenishRegister.set(null);
+    this.formError.set('');
+  }
+
+  /** La reposición exige confirmación si el monto difiere del sugerido. */
+  replenishNeedsConfirm(): boolean {
+    const cr = this.replenishRegister();
+    if (!cr) return false;
+    return Math.abs(Number(this.replenishForm.amount) - this.replenishSuggested(cr)) > 0.009;
+  }
+
+  confirmReplenish(): void {
+    const cr = this.replenishRegister();
+    if (!cr) return;
+    if (!(Number(this.replenishForm.amount) > 0)) {
+      this.formError.set('Indique el importe del recibo');
+      return;
+    }
+    const missing = [
+      ['bankDocumentNumber', 'el número del documento bancario'],
+      ['deliveredBy', 'quién entrega el efectivo'],
+      ['receivedBy', 'quién recibe el efectivo'],
+      ['description', 'el comentario'],
+    ].find(([k]) => !String(this.replenishForm[k] ?? '').trim());
+    if (missing) {
+      this.formError.set(`Indique ${missing[1]}`);
+      return;
+    }
+    if (this.replenishNeedsConfirm() && !this.replenishForm.confirmOverride) {
+      this.formError.set('El importe difiere del sugerido por reposición: confirme el importe manual');
+      return;
+    }
+    this.financeService.replenishCashFund(cr.id, {
+      amount: Number(this.replenishForm.amount),
+      confirmOverride: this.replenishNeedsConfirm() ? true : undefined,
+      exchangeRate: cr.currency === 'USD' ? Number(this.replenishForm.exchangeRate) : undefined,
+      ...this.replenishForm,
+    }).subscribe({
+      next: () => {
+        this.closeReplenish();
+        this.loadData();
+        this.showToast('Fondo repuesto', 'success');
+      },
+      error: (err: any) => this.formError.set(err?.error?.message || 'Error al reponer el fondo'),
+    });
+  }
+
+  openAuth(cr: any): void {
+    this.authRegister.set(cr);
+    this.authForm = {
+      authorizedAmount: Number(cr.authorizedAmount) || 0,
+      bankAccountId: cr.bankAccountId || '',
+      authorizationReference: cr.authorizationReference || '',
+      reason: '',
+      confirmDecrease: false,
+    };
+    this.formError.set('');
+    this.isAuthOpen.set(true);
+  }
+
+  closeAuth(): void {
+    this.isAuthOpen.set(false);
+    this.authRegister.set(null);
+    this.formError.set('');
+  }
+
+  /** El nuevo autorizado queda por debajo del saldo: exige confirmación. */
+  authNeedsConfirm(): boolean {
+    const cr = this.authRegister();
+    return !!cr && Number(this.authForm.authorizedAmount) < Number(cr.currentBalance) - 0.009;
+  }
+
+  saveAuth(): void {
+    const cr = this.authRegister();
+    if (!cr) return;
+    if (!(Number(this.authForm.authorizedAmount) > 0)) {
+      this.formError.set('El importe autorizado debe ser mayor que cero');
+      return;
+    }
+    if (!this.authForm.authorizationReference?.trim()) {
+      this.formError.set('Indique la referencia de la autorización');
+      return;
+    }
+    if (this.authNeedsConfirm() && !this.authForm.confirmDecrease) {
+      this.formError.set('El nuevo importe es menor que el saldo: confirme la devolución del exceso al banco');
+      return;
+    }
+    this.financeService.updateCashFundAuthorization(cr.id, {
+      authorizedAmount: Number(this.authForm.authorizedAmount),
+      bankAccountId: this.authForm.bankAccountId || undefined,
+      authorizationReference: this.authForm.authorizationReference,
+      reason: this.authForm.reason || undefined,
+      confirmDecrease: this.authNeedsConfirm() ? true : undefined,
+    }).subscribe({
+      next: () => {
+        this.closeAuth();
+        this.loadData();
+        this.showToast('Autorización del fondo actualizada', 'success');
+      },
+      error: (err: any) => this.formError.set(err?.error?.message || 'Error al actualizar la autorización'),
     });
   }
 

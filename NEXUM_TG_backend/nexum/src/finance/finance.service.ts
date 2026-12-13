@@ -18,6 +18,7 @@ import { VoucherService } from '../accounting/voucher.service';
 import { AccountMappingService } from '../accounting/account-mapping.service';
 import { MappingType } from '../entities/account-mapping.entity';
 import { DocumentSequenceService } from '../common/sequence/document-sequence.service';
+import { CashRegisterAuthorization } from '../entities/cash-register-authorization.entity';
 
 /**
  * Campos que el cliente puede escribir en cada recurso. Todo lo demás
@@ -97,11 +98,12 @@ const CASH_REGISTER_FIELDS = [
   'registerName', 'responsibleName', 'responsibleId', 'location', 'currency',
   'maxRetentionLimit', 'isDefault', 'notes', 'fondo', 'accountingAccount',
   'exchangeRate', 'openingDate', 'cashBalanceCup', 'bookOpeningBalance', 'bookBalance',
+  'authorizedAmount', 'bankAccountId', 'authorizationReference',
 ] as const;
 
 /** La moneda y el saldo de caja definen la apertura; no se cambian después. */
 const CASH_REGISTER_UPDATE_FIELDS = CASH_REGISTER_FIELDS.filter(
-  (f) => f !== 'currency' && f !== 'cashBalanceCup' && f !== 'openingDate',
+  (f) => !['currency', 'cashBalanceCup', 'openingDate', 'authorizedAmount', 'bankAccountId', 'authorizationReference'].includes(f),
 );
 
 const CASH_FUND_TYPES = ['apertura'];
@@ -200,7 +202,22 @@ const BANK_CHARGE_CONCEPTS = new Set([BANK_CHARGE_CONCEPT]);
  * "Otros cobros".
  */
 const PETTY_FUND_CONCEPT = '35';
-const PETTY_FUND_CONCEPTS = new Set([PETTY_FUND_CONCEPT]);
+/** 35 Fondeo del fondo y 37 Reembolso del fondo fijo: mismo efecto (banco → fondo). */
+const PETTY_FUND_CONCEPTS = new Set([PETTY_FUND_CONCEPT, '37', '40']);
+
+ /** Concepto bancario que usa cada tipo de recibo de fondo (banco → fondo). */
+const FUND_RECEIPT_CONCEPT: Record<'apertura' | 'reposición', string> = {
+  apertura: PETTY_FUND_CONCEPT,   // 35
+  reposición: '37',
+};
+/**
+ * Concepto 94 (Anticipo de dietas): el banco paga las dietas del trabajador;
+ * el asiento debita una subcuenta de la 161 (Anticipos a Justificar) que el
+ * usuario elige y acredita la cuenta contable del banco.
+ */
+const DIET_ADVANCE_CONCEPT = '94';
+const DIET_ADVANCE_ACCOUNT = '161';
+const DIET_ADVANCE_CONCEPTS = new Set([DIET_ADVANCE_CONCEPT]);
 
 /**
  * Conceptos de ingreso que no se registran en Banco: 28 (los cobros
@@ -209,7 +226,7 @@ const PETTY_FUND_CONCEPTS = new Set([PETTY_FUND_CONCEPT]);
 const BANK_INCOME_EXCLUDED_CONCEPTS = new Set(['28', '80', '81']);
 
 /** Conceptos de caja que no se registran en Banco ni como ingreso ni como egreso. */
-const BANK_EXCLUDED_CONCEPTS = new Set(['100']);
+const BANK_EXCLUDED_CONCEPTS = new Set(['29', '34', '98', '100']);
 
 /** Conceptos disponibles en Caja - Ingreso. */
 export const CASH_INCOME_CONCEPTS = ['24', '80', '81'];
@@ -224,14 +241,12 @@ export const CASH_DOCUMENT_TYPES: Record<'income' | 'expense', Record<string, st
     recibo_ingreso: 'Recibo de ingresos',
     liquidacion_cobro: 'Liquidación de documentos de cobro',
     otros_cobros: 'Otros cobros',
-    transferencia_fondos: 'Transferencia entre fondos',
   },
   expense: {
     liquidacion_pago: 'Liquidación de documento de pago',
     deposito_cuenta: 'Modelo de depósito en cuenta',
     modelo_dieta: 'Modelo de dieta',
     otros_pagos: 'Otros pagos',
-    transferencia_fondos: 'Transferencia entre fondos',
   },
 };
 
@@ -1595,6 +1610,12 @@ export class FinanceService {
       }
     }
 
+        // Concepto 94 (Anticipo de dietas): la cuenta deudora es la 161 o una de
+    // sus subcuentas; el usuario la envía en `counterpartyAccount`.
+    if (concept?.code === DIET_ADVANCE_CONCEPT) {
+      await this.assertDietAdvanceAccount(companyId, data.counterpartyAccount, manager);
+    }
+
         // ── Depósito desde Caja (concepto 24) ──
     // El comprobante bancario debe mostrar en Descripción el tipo de documento
     // usado en Caja (p. ej. "Modelo de depósito en cuenta") y en Comentario el
@@ -1703,8 +1724,11 @@ export class FinanceService {
     if (saved.counterpartConceptCode === PAYROLL_SETTLEMENT_CONCEPT) {
       await this.createPayrollSettlementVoucher(companyId, saved, manager);
     }
-    if (saved.counterpartConceptCode === BANK_CHARGE_CONCEPT) {
+        if (saved.counterpartConceptCode === BANK_CHARGE_CONCEPT) {
       await this.createBankChargeVoucher(companyId, saved, manager);
+    }
+    if (saved.counterpartConceptCode === DIET_ADVANCE_CONCEPT) {
+      await this.createDietAdvanceVoucher(companyId, saved, manager);
     }
     if (data.accountReceivableId || (Array.isArray(data.accountReceivableIds) && data.accountReceivableIds.length)) {
       await this.settleReceivableFromBankTransaction(companyId, saved, data, manager);
@@ -1729,17 +1753,55 @@ export class FinanceService {
       }
     }
 
-    // Concepto 35 (Creación de fondo pagos menores): el banco financia el
-    // fondo de caja; en Caja entra como "Otros cobros".
-    if (concept?.code === PETTY_FUND_CONCEPT && saved.transactionType === 'debit') {
+    // Conceptos 35/37/40 (fondo de pagos menores): el banco financia el
+    // fondo de caja; en Caja entra como "Otros cobros". Los comprobantes
+    // generados desde Caja (sourceModule 'cash') ya traen su movimiento.
+    if (
+      PETTY_FUND_CONCEPTS.has(concept?.code ?? '') &&
+      saved.transactionType === 'debit' &&
+      data.sourceModule !== 'cash'
+    ) {
       const fund = await this.pettyFundTarget(companyId, saved, data, ba, manager);
+      const pettyConcept = saved.counterpartConceptCode ?? '';
+      if (pettyConcept === '40') {
+        // Ampliación del fondo fijo: exige referencia de la autorización.
+        if (!String(data.authorizationReference ?? '').trim()) {
+          throw new BadRequestException(
+            'El concepto 40 requiere la referencia de la autorización del nuevo importe del fondo',
+          );
+        }
+      } else {
+        // Tope: no se puede fondear por encima del importe autorizado.
+        const headroom =
+          Math.round((Number(fund.authorizedAmount) - Number(fund.currentBalance)) * 100) / 100;
+        if (Number(saved.amount) - headroom > 0.009) {
+          throw new BadRequestException(
+            `El importe supera lo disponible para fondear el fondo ${fund.registerCode}: ` +
+              `autorizado ${Number(fund.authorizedAmount).toFixed(2)} - saldo ${Number(fund.currentBalance).toFixed(2)} = ${headroom.toFixed(2)}`,
+          );
+        }
+      }
       if (!saved.cashRegisterId) {
         saved.cashRegisterId = fund.id;
         await txRepo.save(saved);
       }
       await this.createPettyFundVoucher(companyId, saved, ba, fund, manager);
       await this.createPettyFundMovement(companyId, saved, ba, fund, manager);
-    }
+      if (pettyConcept === '40') {
+        // La ampliación sube el importe autorizado y queda en el historial.
+        await this.adjustFundAuthorized(
+          companyId,
+          fund,
+          Number(saved.amount),
+          {
+            reference: String(data.authorizationReference).trim(),
+            reason: `Ampliación del fondo (comprobante ${saved.transactionNumber})`,
+            changedBy: 'Sistema',
+          },
+          manager,
+        );
+      }
+    }    
 
     return saved;
   }
@@ -1886,12 +1948,24 @@ export class FinanceService {
     manager: EntityManager,
   ): Promise<CashRegister> {
     if (!data.cashRegisterId) {
-      throw new BadRequestException('Seleccione el fondo de pagos menores que recibe el financiamiento');
+      throw new BadRequestException('Seleccione el fondo de pagos menores que recibe el movimiento');
     }
-    const cr = await this.findOpenCashRegisterFor(companyId, data.cashRegisterId, null, manager);
+    const cr = await this.findOpenCashRegisterFor(companyId, data.cashRegisterId, null, manager, true);
     if ((cr.currency || 'CUP') !== (ba.currency || 'CUP')) {
       throw new BadRequestException(
         `El fondo ${cr.registerCode} es en ${cr.currency} y la cuenta ${ba.accountNumber} en ${ba.currency}; financie un fondo de la misma moneda`,
+      );
+    }
+    // Fondo pendiente de autorizar: no admite fondeo hasta fijar el importe.
+    if (!(Number(cr.authorizedAmount) > 0)) {
+      throw new BadRequestException(
+        `El fondo ${cr.registerCode} está pendiente de autorizar su importe; asígnelo en la edición del fondo`,
+      );
+    }
+    // Si el fondo tiene cuenta bancaria vinculada, el fondeo solo puede venir de ella.
+    if (cr.bankAccountId && cr.bankAccountId !== ba.id) {
+      throw new BadRequestException(
+        `El fondo ${cr.registerCode} está vinculado a otra cuenta bancaria; cambie el vínculo en la edición del fondo`,
       );
     }
     return cr;
@@ -1917,13 +1991,14 @@ export class FinanceService {
     }
     const amount = Math.round(Number(tx.amount) * rate * 100) / 100;
     const bankLabel = `${ba.bankName} - ${ba.accountNumber}`;
+    const docLabel = tx.counterpartConceptCode === '37' ? 'Reembolso fondo fijo' : 'Fondeo pagos menores';
     await this.voucherService.createVoucherFromModule(
       companyId,
       'finance',
       tx.id,
       {
         date: tx.transactionDate,
-        description: `Fondeo pagos menores ${tx.transactionNumber} - banco ${bankLabel} a caja ${cr.registerCode}`,
+        description: `${docLabel} ${tx.transactionNumber} - banco ${bankLabel} a caja ${cr.registerCode}`,
         type: 'ajuste',
         reference: tx.transactionNumber,
         createdBy: 'Sistema',
@@ -1932,13 +2007,13 @@ export class FinanceService {
             accountCode: await this.cashAccountingCode(companyId, cr),
             debit: amount,
             credit: 0,
-            description: `Fondeo pagos menores caja ${cr.registerCode}`,
+            description: `${docLabel} caja ${cr.registerCode}`,
           },
           {
             accountCode: this.bankAccountingCode(ba),
             debit: 0,
             credit: amount,
-            description: `Fondeo desde banco ${bankLabel}`,
+            description: `${docLabel} desde banco ${bankLabel}`,
           },
         ],
       },
@@ -1963,6 +2038,7 @@ export class FinanceService {
     await manager.getRepository(CashRegister).save(cr);
 
     const cmRepo = manager.getRepository(CashMovement);
+    const docLabel = tx.counterpartConceptCode === '37' ? 'Reembolso fondo fijo' : 'Fondeo pagos menores';    
     const cm = cmRepo.create({
       movementNumber: await this.sequenceService.nextFormatted(
         companyId,
@@ -1975,16 +2051,202 @@ export class FinanceService {
       amount,
       balanceAfter: Number(cr.currentBalance),
       description:
-        `Fondeo desde banco ${ba.bankName} - ${ba.accountNumber}` +
+        `${docLabel} desde banco ${ba.bankName} - ${ba.accountNumber}` +
         (tx.notes ? ` - ${tx.notes}` : ''),
       counterpartyName: ba.bankName,
       documentType: 'otros_cobros',
       documentNumber: tx.transactionNumber,
+      bankTransactionId: tx.id,
       cashRegisterId: cr.id,
       companyId,
     } as Partial<CashMovement>);
     return cmRepo.save(cm);
   }
+
+    /**
+   * Cambia el importe autorizado del fondo y registra la versión en
+   * cash_register_authorizations. `delta` puede ser positivo (ampliación,
+   * concepto 40) — el llamador ya validó la referencia de autorización.
+   */
+  private async adjustFundAuthorized(
+    companyId: number,
+    cr: CashRegister,
+    delta: number,
+    meta: { reference?: string | null; reason?: string | null; changedBy?: string | null },
+    manager: EntityManager,
+  ): Promise<void> {
+    const authRepo = manager.getRepository(CashRegisterAuthorization);
+    const previous = Number(cr.authorizedAmount ?? 0);
+    const next = Math.round((previous + delta) * 100) / 100;
+    if (next <= 0) {
+      throw new BadRequestException('El importe autorizado del fondo debe ser mayor que cero');
+    }
+    cr.authorizedAmount = next;
+    cr.authorizedAt = new Date();
+    if (meta.changedBy) cr.authorizedBy = meta.changedBy;
+    if (meta.reference) cr.authorizationReference = meta.reference;
+    await manager.getRepository(CashRegister).save(cr);
+    await authRepo.save(
+      authRepo.create({
+        cashRegisterId: cr.id,
+        companyId,
+        eventType: 'amount',
+        previousAmount: previous,
+        newAmount: next,
+        reference: meta.reference ?? null,
+        reason: meta.reason ?? null,
+        changedBy: meta.changedBy ?? null,
+      }),
+    );
+  }
+
+  /**
+   * Recibo de Ingreso de fondo (Res. 494/2016): financia el fondo desde su
+   * cuenta bancaria vinculada. Produce exactamente tres registros:
+   *   1) CashMovement income / 'recibo_ingreso' / fundReceiptKind (serie RI,
+   *      sin cliente, contrapartida = cuenta contable del banco).
+   *   2) BankTransaction debit / sourceModule 'cash' (baja el auxiliar banco).
+   *   3) Asiento: Débito cuenta del fondo / Crédito cuenta del banco (CUP).
+   *
+   * `kind`: 'apertura' (creación) | 'reposición' (reposición/reapertura).
+   * En 'reposición' el monto por defecto es autorizado − saldo; un monto
+   * distinto exige `confirmOverride: true`.
+   */
+  private async createFundReceipt(
+    companyId: number,
+    cr: CashRegister,
+    data: any,
+    manager: EntityManager,
+    kind: 'apertura' | 'reposición',
+  ) {
+    // 1) Importe autorizado vigente (NULL = pendiente → fondeo bloqueado).
+    const authorized = Number(cr.authorizedAmount);
+    if (!(authorized > 0)) {
+      throw new BadRequestException(
+        `El fondo ${cr.registerCode} está pendiente de autorizar su importe; asígnelo en la edición del fondo`,
+      );
+    }
+    if (!cr.bankAccountId) {
+      throw new BadRequestException(
+        `El fondo ${cr.registerCode} no tiene cuenta bancaria vinculada; asígnela en la edición del fondo`,
+      );
+    }
+    const ba = await this.validateFundBankAccount(companyId, cr.bankAccountId, cr.currency, manager);
+    if (!ba) {
+      throw new BadRequestException(`El fondo ${cr.registerCode} no tiene cuenta bancaria válida`);
+    }
+
+    // 2) Monto: sugerido = autorizado − saldo actual.
+    const balance = Number(cr.currentBalance);
+    const suggested = Math.round((authorized - balance) * 100) / 100;
+    let amount: number;
+    if (data.amount !== undefined && data.amount !== null && data.amount !== '') {
+      amount = Math.round(Number(data.amount) * 100) / 100;
+    } else if (kind === 'reposición') {
+      amount = suggested;
+    } else {
+      throw new BadRequestException('Indique el importe del recibo de fondo');
+    }
+    if (!(amount > 0)) {
+      throw new BadRequestException('El importe del recibo de fondo debe ser mayor que cero');
+    }
+    if (kind === 'reposición' && Math.abs(amount - suggested) > 0.009 && data.confirmOverride !== true) {
+      throw new BadRequestException(
+        `El importe difiere del sugerido por reposición (${suggested.toFixed(2)}). ` +
+          'Confirme el importe manual para continuar',
+      );
+    }
+    // Tope en ambos tipos: nunca fondear por encima del autorizado.
+    if (amount - suggested > 0.009) {
+      throw new BadRequestException(
+        `El importe supera lo disponible para fondear el fondo ${cr.registerCode}: ` +
+          `autorizado ${authorized.toFixed(2)} - saldo ${balance.toFixed(2)} = ${suggested.toFixed(2)}`,
+      );
+    }
+
+    // 3) Datos del documento (todos obligatorios).
+    for (const [key, label] of [
+      ['bankDocumentNumber', 'el número del documento bancario'],
+      ['deliveredBy', 'quién entrega el efectivo'],
+      ['receivedBy', 'quién recibe el efectivo'],
+      ['issueDate', 'la fecha de emisión'],
+      ['description', 'el comentario'],
+    ] as [string, string][]) {
+      if (!String(data[key] ?? '').trim()) {
+        throw new BadRequestException(`Indique ${label}`);
+      }
+    }
+    const isUsd = (cr.currency || 'CUP') === 'USD';
+    const rate = isUsd ? Number(data.exchangeRate) : 1;
+    if (isUsd && !(rate > 1)) {
+      throw new BadRequestException(`La caja ${cr.registerCode} es en USD: indique la tasa de cambio`);
+    }
+    const issueDate = String(data.issueDate).substring(0, 10);
+    const docLabel = kind === 'apertura' ? 'Apertura de fondo' : 'Reposición de fondo';
+
+    // 4) Movimiento de Caja (el saldo sube por el recibo).
+    const cmRepo = manager.getRepository(CashMovement);
+    cr.currentBalance = Math.round((balance + amount) * 100) / 100;
+    await manager.getRepository(CashRegister).save(cr);
+    const cm = await cmRepo.save(
+      cmRepo.create({
+        movementNumber: await this.sequenceService.nextFormatted(companyId, 'cash-movement', 'CAJ', { manager }),
+        movementDate: data.movementDate || new Date(issueDate),
+        movementType: 'income' as const,
+        amount,
+        balanceAfter: Number(cr.currentBalance),
+        description: `${docLabel} ${cr.registerCode} - ${String(data.description).trim()}`,
+        documentType: 'recibo_ingreso' as const,
+        fundReceiptKind: kind,
+        receiptNumber: await this.sequenceService.nextFormatted(
+          companyId, 'cash-doc-recibo_ingreso', 'RI', { year: 0, padding: 6, manager },
+        ),
+        issueDate,
+        deliveredBy: String(data.deliveredBy).trim(),
+        receivedBy: String(data.receivedBy).trim(),
+        exchangeRate: rate,
+        // Snapshot contable: la cuenta del banco al momento del asiento.
+        counterpartAccount: this.bankAccountingCode(ba),
+        counterpartSubaccount: null,
+        counterpartyName: null,
+        bankAccountId: ba.id,
+        bankDocumentNumber: String(data.bankDocumentNumber).trim(),
+        bankTransactionId: null, // se enlaza tras crear el comprobante bancario
+        cashRegisterId: cr.id,
+        companyId,
+      }),
+    );
+
+    // 5) Comprobante bancario (egreso): baja el auxiliar del banco.
+    //    sourceModule 'cash' → NO dispara el flujo petty (ya protegido arriba).
+    const bankTx = await this.createBankTransaction(
+      companyId,
+      {
+        bankAccountId: ba.id,
+        transactionType: 'debit',
+        transactionCode: 'Otros pagos',
+        counterpartConceptCode: FUND_RECEIPT_CONCEPT[kind],
+        amount,
+        currency: ba.currency,
+        exchangeRate: isUsd ? rate : 1,
+        transactionDate: issueDate,
+        description: `Fondeo de fondo ${cr.registerCode} - ${cm.receiptNumber}`,
+        referenceNumber: cm.movementNumber,
+        counterpartyName: data.deliveredBy || null,
+        cashRegisterId: cr.id,
+        sourceModule: 'cash',
+        notes: `Doc. bancario: ${String(data.bankDocumentNumber).trim()} - ${String(data.description).trim()}`,
+      },
+      manager,
+    );
+
+    // 6) Enlazar movimiento ↔ comprobante bancario y generar el asiento.
+    cm.bankTransactionId = bankTx.id;
+    await cmRepo.save(cm);
+    await this.createCashReceiptVoucher(companyId, cm, cr, manager);
+
+    return { cashMovement: cm, cashRegister: cr, bankTransaction: bankTx, suggestedAmount: suggested };
+  }  
 
   /**
    * Liquida una o varias CxC del mismo cliente a partir de un comprobante bancario de ingreso.
@@ -2720,6 +2982,100 @@ export class FinanceService {
     );
   }
 
+
+    /**
+   * Valida que la cuenta deudora del concepto 94 sea la 161 (Anticipos a
+   * Justificar) o una de sus subcuentas.
+   */
+  private async assertDietAdvanceAccount(
+    companyId: number,
+    accountCode: any,
+    manager: EntityManager,
+  ): Promise<void> {
+    const code = String(accountCode ?? '').trim();
+    if (!code) {
+      throw new BadRequestException(
+        'Seleccione la subcuenta de Anticipos a Justificar (161) para el anticipo de dietas',
+      );
+    }
+    const account = await manager
+      .getRepository(Account)
+      .findOneBy({ companyId, code });
+    const belongs =
+      !!account &&
+      (code === DIET_ADVANCE_ACCOUNT || account.parentCode === DIET_ADVANCE_ACCOUNT);
+    if (!belongs) {
+      throw new BadRequestException(
+        `La cuenta ${code} no existe o no pertenece a la ${DIET_ADVANCE_ACCOUNT} — Anticipos a Justificar`,
+      );
+    }
+  }
+
+  /**
+   * Comprobante del concepto 94 (Anticipo de dietas):
+   *   Débito:  subcuenta de la 161 — Anticipos a Justificar (dietas del trabajador)
+   *   Crédito: cuenta contable del banco (monto total)
+   */
+  private async createDietAdvanceVoucher(
+    companyId: number,
+    tx: BankTransaction,
+    manager: EntityManager,
+  ): Promise<void> {
+    if (!tx.counterpartyAccount) {
+      throw new BadRequestException('Seleccione la subcuenta de Anticipos a Justificar (161)');
+    }
+    const ba = await manager.getRepository(BankAccount).findOneBy({ id: tx.bankAccountId, companyId });
+    if (!ba) throw new NotFoundException('Cuenta bancaria no encontrada');
+    const bankAccountCode = this.bankAccountingCode(ba);
+
+    const isUsd = ba.currency === 'USD';
+    const rate = isUsd ? Number(tx.exchangeRate) : 1;
+    if (isUsd && !(rate > 1)) {
+      throw new BadRequestException(
+        `El comprobante ${tx.transactionNumber} es de una cuenta en USD: indique la tasa de cambio`,
+      );
+    }
+    const amount = Math.round(Number(tx.amount) * rate * 100) / 100;
+
+    const bankLabel = `${ba.bankName} - ${ba.accountNumber}`;
+    const concept = tx.counterpartConceptCode
+      ? await this.findOneCounterpartConcept(tx.counterpartConceptCode)
+      : null;
+    const conceptName = concept?.name || 'Anticipo de dietas';
+
+    const dietAccount = await manager
+      .getRepository(Account)
+      .findOneBy({ companyId, code: tx.counterpartyAccount });
+
+    await this.voucherService.createVoucherFromModule(
+      companyId,
+      'finance',
+      tx.id,
+      {
+        date: tx.transactionDate,
+        description: `${conceptName} ${tx.transactionNumber} - ${bankLabel}`,
+        type: 'ajuste',
+        reference: tx.transactionNumber,
+        createdBy: 'Sistema',
+        lines: [
+          {
+            accountCode: tx.counterpartyAccount,
+            debit: amount,
+            credit: 0,
+            description: `${conceptName} ${tx.transactionNumber}${tx.counterpartyName ? ` - ${tx.counterpartyName}` : ''}`,
+            ...(dietAccount ? { subaccountCode: dietAccount.code, subaccountName: dietAccount.name } : {}),
+          },
+          {
+            accountCode: bankAccountCode,
+            debit: 0,
+            credit: amount,
+            description: `Pago anticipo dietas ${bankLabel}`,
+          },
+        ],
+      },
+      manager,
+    );
+  }
   /**
    * Comprobante del concepto 38 (transferencias entre cuentas propias):
    *   Débito:  cuenta contable del banco que recibe los fondos
@@ -3453,6 +3809,7 @@ export class FinanceService {
       const wasPayrollFee = !wasOpeningEntry && EXPENSE_FEE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const wasBankCharge = !wasOpeningEntry && BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const wasPettyFund = !wasOpeningEntry && PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '');
+      const wasDietAdvance = !wasOpeningEntry && DIET_ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const previousCounterpartyBank = tx.counterpartyBank;
       // Datos que determinan el comprobante contable propio del movimiento
       // (Carga Inicial y pago en línea); si cambian, el comprobante se regenera.
@@ -3493,10 +3850,18 @@ export class FinanceService {
           this.assertConceptAllowedInBank(concept, tx.transactionType);
           tx.counterpartConceptCode = concept.code;
         }
-                tx.counterpartyAccount = null;
+        const prevCounterpartyAccount = tx.counterpartyAccount;
+        tx.counterpartyAccount = null;
         // Concepto 30: la cuenta de contrapartida queda fijada en la 835-0010.
         if (BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '')) {
           tx.counterpartyAccount = await this.bankChargeAccountCode(companyId);
+        }
+        // Concepto 94: la cuenta deudora es la subcuenta de la 161 elegida.
+        if (tx.counterpartConceptCode === DIET_ADVANCE_CONCEPT) {
+          const dietAccount =
+            String(data.counterpartyAccount ?? prevCounterpartyAccount ?? '').trim();
+          await this.assertDietAdvanceAccount(companyId, dietAccount, manager);
+          tx.counterpartyAccount = dietAccount;
         }
         if (data.counterpartyName !== undefined) tx.counterpartyName = data.counterpartyName; tx.counterpartyName = data.counterpartyName;
         if (
@@ -3522,6 +3887,7 @@ export class FinanceService {
       const isBankCharge = !isOpeningEntry && BANK_CHARGE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const isPettyFund = !isOpeningEntry && PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       const isCashDeposit = !isOpeningEntry && tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT;
+      const isDietAdvance = !isOpeningEntry && DIET_ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '');
       if (isOnlinePayment) {
         const merge = (k: string, prev: any) => (data[k] !== undefined ? data[k] : prev);
         const online = await this.validateOnlinePayment(
@@ -3810,9 +4176,16 @@ export class FinanceService {
             if (fresh) pettyCm.balanceAfter = fresh.balanceAfter;
             pettyCm.amount = Number(savedTx.amount);
           }
-          pettyCm.movementDate = new Date(savedTx.transactionDate);
+                    pettyCm.movementDate = new Date(savedTx.transactionDate);
           await cmRepo.save(pettyCm);
           pettyFund = cmCr;
+          // Concepto 40: el cambio de importe ajusta el autorizado del fondo.
+          if (savedTx.counterpartConceptCode === '40' && Math.abs(dAmount) >= 0.005) {
+            await this.adjustFundAuthorized(companyId, cmCr, dAmount, {
+              reason: `Ajuste por edición del comprobante ${savedTx.transactionNumber}`,
+              changedBy: 'Sistema',
+            }, manager);
+          }
         }
         if (!pettyFund && savedTx.cashRegisterId) {
           pettyFund = await manager
@@ -3829,8 +4202,8 @@ export class FinanceService {
 
       // Carga Inicial, pago en línea, transferencias, anticipos y depósito de
       // efectivo: mantener el comprobante contable alineado con el banco.
-      const hadOwnVoucher = wasOpeningEntry || wasOnlinePayment || wasPayrollFee || wasBankTransfer || wasAdvance || wasCashDeposit || wasBankCharge || wasPettyFund ;
-      const hasOwnVoucher = isOpeningEntry || isOnlinePayment || isPayrollFee || isBankTransfer || isAdvance || isCashDeposit || isBankCharge || isPettyFund ;
+      const hadOwnVoucher = wasOpeningEntry || wasOnlinePayment || wasPayrollFee || wasBankTransfer || wasAdvance || wasCashDeposit || wasBankCharge || wasPettyFund || wasDietAdvance;
+      const hasOwnVoucher = isOpeningEntry || isOnlinePayment || isPayrollFee || isBankTransfer || isAdvance || isCashDeposit || isBankCharge || isPettyFund || isDietAdvance;
       if (
         (hadOwnVoucher || hasOwnVoucher) &&
         (voucherSnapshot(savedTx) !== previousSnapshot || depositCreated || pettyCreated)
@@ -3840,6 +4213,7 @@ export class FinanceService {
         if (isOnlinePayment) await this.createOnlinePaymentVoucher(companyId, savedTx, manager);
         if (isPayrollFee) await this.createPayrollSettlementVoucher(companyId, savedTx, manager);
         if (isBankCharge) await this.createBankChargeVoucher(companyId, savedTx, manager);
+        if (isDietAdvance) await this.createDietAdvanceVoucher(companyId, savedTx, manager);
         if (isAdvance) await this.createAdvanceVoucher(companyId, savedTx, manager);
         if (isBankTransfer && transferCounterpart && transferNewBank) {
           await this.createBankTransferVoucher(companyId, savedTx, transferNewBank, transferCounterpart, manager);
@@ -4112,6 +4486,7 @@ if (
         PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
         tx.counterpartConceptCode === BANK_TRANSFER_CONCEPT ||
         tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT ||
+        tx.counterpartConceptCode === DIET_ADVANCE_CONCEPT ||
         ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '')
       ) {
         await this.cancelSourceVouchers(companyId, tx.id, `BankTransaction ${tx.transactionNumber}`, manager);
@@ -4132,8 +4507,12 @@ if (
         }
       }
             // Concepto 35 registrado en Banco: se anula también el "Otros cobros" de Caja.
-      if (tx.counterpartConceptCode === PETTY_FUND_CONCEPT && tx.cashRegisterId) {
-        const linkedCm = await manager.getRepository(CashMovement).findOne({
+            if (
+        PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '') &&
+        tx.cashRegisterId &&
+        tx.sourceModule !== 'cash'
+      ) {
+                const linkedCm = await manager.getRepository(CashMovement).findOne({
           where: {
             companyId,
             cashRegisterId: tx.cashRegisterId,
@@ -4142,7 +4521,20 @@ if (
           },
         });
         if (linkedCm && linkedCm.status !== 'cancelled') {
+          // Romper el vínculo antes de anular: el tx se borra, no se anula.
+          linkedCm.bankTransactionId = null;
           await this.cancelCashMovementInTx(companyId, linkedCm, manager);
+        }
+        if (tx.counterpartConceptCode === '40') {
+          const fund = await manager.getRepository(CashRegister).findOne({
+            where: { id: tx.cashRegisterId, companyId },
+          });
+          if (fund) {
+            await this.adjustFundAuthorized(companyId, fund, -Number(tx.amount), {
+              reason: `Reversión por eliminación del comprobante ${tx.transactionNumber}`,
+              changedBy: 'Sistema',
+            }, manager);
+          }
         }
       }
       await txRepo.remove(tx);
@@ -4223,6 +4615,7 @@ if (
         PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '') ||
         tx.counterpartConceptCode === BANK_TRANSFER_CONCEPT ||
         tx.counterpartConceptCode === CASH_DEPOSIT_CONCEPT ||
+        tx.counterpartConceptCode === DIET_ADVANCE_CONCEPT ||        
         ADVANCE_CONCEPTS.has(tx.counterpartConceptCode ?? '')
       ) {
         snapshot.vouchers = await this.cancelFinanceVouchers(
@@ -4334,8 +4727,12 @@ if (
         }
       }
             // Concepto 35 registrado en Banco: se anula también el "Otros cobros" de Caja.
-      if (tx.counterpartConceptCode === PETTY_FUND_CONCEPT && tx.cashRegisterId) {
-        const linkedCm = await manager.getRepository(CashMovement).findOne({
+      if (
+        PETTY_FUND_CONCEPTS.has(tx.counterpartConceptCode ?? '') &&
+        tx.cashRegisterId &&
+        tx.sourceModule !== 'cash'
+      ) {
+                const linkedCm = await manager.getRepository(CashMovement).findOne({
           where: {
             companyId,
             cashRegisterId: tx.cashRegisterId,
@@ -4348,6 +4745,18 @@ if (
           snapshot.cashMovements.push({ id: linkedCm.id });
           tx.cancelSnapshot = snapshot;
           await txRepo.save(tx);
+        }
+        // Concepto 40: la ampliación del autorizado se revierte con la anulación.
+        if (tx.counterpartConceptCode === '40') {
+          const fund = await manager.getRepository(CashRegister).findOne({
+            where: { id: tx.cashRegisterId, companyId },
+          });
+          if (fund) {
+            await this.adjustFundAuthorized(companyId, fund, -Number(tx.amount), {
+              reason: `Reversión por anulación del comprobante ${tx.transactionNumber}`,
+              changedBy: 'Sistema',
+            }, manager);
+          }
         }
       }
 
@@ -4467,6 +4876,22 @@ if (
         });
         if (linkedCm && linkedCm.status === 'cancelled') {
           await this.restoreCashMovementInTx(companyId, linkedCm, manager);
+        }
+      }
+            // Concepto 40: la ampliación del autorizado se restaura con el comprobante.
+      if (
+        tx.counterpartConceptCode === '40' &&
+        tx.cashRegisterId &&
+        tx.sourceModule !== 'cash'
+      ) {
+        const fund = await manager.getRepository(CashRegister).findOne({
+          where: { id: tx.cashRegisterId, companyId },
+        });
+        if (fund) {
+          await this.adjustFundAuthorized(companyId, fund, Number(tx.amount), {
+            reason: `Restauración del comprobante ${tx.transactionNumber}`,
+            changedBy: 'Sistema',
+          }, manager);
         }
       }
 
@@ -5610,7 +6035,7 @@ private sameIdSet(a: string[], b: string[]): boolean {
     return cr;
   }
 
-  async createCashRegister(companyId: number, data: any) {
+  async createCashRegister(companyId: number, data: any, actor?: { name?: string }) {
     const registerCode = data.registerCode || await this.sequenceService.nextFormatted(
       companyId,
       'cash-register',
@@ -5622,46 +6047,78 @@ private sameIdSet(a: string[], b: string[]): boolean {
       throw new BadRequestException('Seleccione la cuenta contable del fondo');
     }
     this.validateCashFund(data);
+
+    // Autorización del fondo (Res. 494/2016): obligatoria antes de fondear.
+    const authorizedAmount = Number(data.authorizedAmount);
+    if (!(authorizedAmount > 0)) {
+      throw new BadRequestException(
+        'Indique el importe autorizado del fondo (respaldo de la autorización del jefe de la entidad)',
+      );
+    }
+    const fundCurrency = data.currency || 'CUP';
+    const fundBank = await this.validateFundBankAccount(companyId, data.bankAccountId, fundCurrency);
+    if (!fundBank) {
+      throw new BadRequestException('Seleccione la cuenta bancaria que financia el fondo');
+    }
+    const authReference = String(data.authorizationReference ?? '').trim();
+    if (!authReference) {
+      throw new BadRequestException('Indique la referencia de la autorización del importe del fondo');
+    }
+
     // El saldo de caja se captura en CUP; el fondo lleva su saldo en su moneda.
     const openingBalance = data.cashBalanceCup !== undefined
       ? Math.round((Number(data.cashBalanceCup) / Number(data.exchangeRate)) * 100) / 100
       : Number(data.openingBalance ?? data.currentBalance ?? 0);
-    // El fondo nace abierto en su fecha de apertura; el movimiento de apertura solo si hay saldo.
     const openedAt = data.openingDate ? new Date(data.openingDate) : new Date();
-    const cr = this.cashRegisterRepo.create({
-      ...pick(data, CASH_REGISTER_FIELDS),
-      companyId,
-      registerCode,
-      status: 'open',
-      openingBalance,
-      currentBalance: openingBalance,
-      lastOpeningDate: openedAt,
-    });
-    const savedResult = await this.cashRegisterRepo.save(cr);
-    const saved = Array.isArray(savedResult) ? savedResult[0] : savedResult;
-    if (openingBalance > 0) {
-      const movementNumber = await this.sequenceService.nextFormatted(
+
+    return this.dataSource.transaction(async (manager) => {
+      const crRepo = manager.getRepository(CashRegister);
+      const authRepo = manager.getRepository(CashRegisterAuthorization);
+      const changedBy = actor?.name ?? null;
+
+      // El fondo nace con saldo 0: el recibo de apertura lo fondea (evita doble suma).
+      const cr = crRepo.create({
+        ...pick(data, CASH_REGISTER_FIELDS),
         companyId,
-        'cash-movement',
-        'CAJ',
-        { year: 0, padding: 6 },
-      );
-      const cm = this.cashMovementRepo.create({
-        companyId,
-        cashRegisterId: saved.id,
-        movementNumber,
-        movementDate: openedAt,
-        movementType: 'opening',
-        amount: openingBalance,
-        balanceAfter: openingBalance,
-        description: `Fondo inicial de caja ${saved.registerCode}`,
-        documentType: 'apertura',
-        documentNumber: saved.registerCode,
+        registerCode,
+        status: 'open' as const,
+        openingBalance,
+        currentBalance: 0,
+        authorizedAmount,
+        bankAccountId: fundBank.id,
+        authorizedAt: new Date(),
+        authorizedBy: changedBy,
+        authorizationReference: authReference,
+        lastOpeningDate: openedAt,
       });
-      await this.cashMovementRepo.save(cm);
-    }
-    return saved;
-  }
+      const savedResult = await crRepo.save(cr);
+      const saved = Array.isArray(savedResult) ? savedResult[0] : savedResult;
+
+      // Versiones iniciales del historial de autorización.
+      await authRepo.save(authRepo.create({
+        cashRegisterId: saved.id, companyId, eventType: 'amount',
+        previousAmount: null, newAmount: authorizedAmount,
+        reference: authReference, changedBy,
+      }));
+      await authRepo.save(authRepo.create({
+        cashRegisterId: saved.id, companyId, eventType: 'bank_account',
+        previousBankAccountId: null, newBankAccountId: fundBank.id,
+        reference: authReference, changedBy,
+      }));
+
+      // Apertura con saldo: Recibo de Ingreso de fondo (asiento + mov. banco).
+      if (openingBalance > 0) {
+        await this.createFundReceipt(
+          companyId,
+          saved,
+          { ...data, amount: openingBalance },
+          manager,
+          'apertura',
+        );
+      }
+      return manager.getRepository(CashRegister).findOneBy({ id: saved.id });
+    });
+  }  
 
   async updateCashRegister(companyId: number, id: string, data: any) {
     const cr = await this.findOneCashRegister(companyId, id);
@@ -5731,44 +6188,94 @@ private sameIdSet(a: string[], b: string[]): boolean {
     return code;
   }
 
-  async openCashRegister(companyId: number, id: string, openingBalance?: number) {
-    const cr = await this.findOneCashRegister(companyId, id);
-    if (cr.status === 'open') {
-      throw new BadRequestException(`Caja ${cr.registerCode} ya está abierta`);
+    /** Cuenta bancaria que financia el fondo: existe, activa y de la misma moneda. */
+  private async validateFundBankAccount(
+    companyId: number,
+    bankAccountId: string | null | undefined,
+    currency: string,
+    manager?: EntityManager,
+  ): Promise<BankAccount | null> {
+    const id = String(bankAccountId ?? '').trim();
+    if (!id) return null;
+    const baRepo = manager ? manager.getRepository(BankAccount) : this.bankRepo;
+    const ba = await baRepo.findOneBy({ id, companyId });
+    if (!ba) throw new BadRequestException('La cuenta bancaria seleccionada no existe');
+    if (ba.status === 'closed') {
+      throw new BadRequestException(`La cuenta bancaria ${ba.accountNumber} está cerrada`);
     }
-
-    cr.status = 'open';
-    cr.lastOpeningDate = new Date();
-    if (openingBalance !== undefined) {
-      cr.openingBalance = openingBalance;
-      cr.currentBalance = openingBalance;
-    } else {
-      cr.openingBalance = Number(cr.currentBalance);
+    if ((ba.currency || 'CUP') !== (currency || 'CUP')) {
+      throw new BadRequestException(
+        `La cuenta ${ba.accountNumber} es en ${ba.currency} y el fondo en ${currency}; deben coincidir`,
+      );
     }
-    await this.cashRegisterRepo.save(cr);
+    return ba;
+  }
 
-    const openingNumber = await this.sequenceService.nextFormatted(companyId, 'cash-movement', 'CAJ', { year: 0, padding: 6 });
-    const cm = this.cashMovementRepo.create({
-      movementNumber: openingNumber,
-      movementDate: new Date(),
-      movementType: 'opening' as const,
-      amount: Number(cr.openingBalance),
-      balanceAfter: Number(cr.currentBalance),
-      description: `Apertura de caja ${cr.registerCode}`,
-      documentType: 'apertura' as const,
-      cashRegisterId: cr.id,
-      companyId,
+    async openCashRegister(companyId: number, id: string, data?: any) {
+    return this.dataSource.transaction(async (manager) => {
+      const crRepo = manager.getRepository(CashRegister);
+      const cr = await crRepo.findOne({
+        where: { id, companyId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!cr) throw new NotFoundException(`Caja ${id} no encontrada`);
+      if (cr.status === 'open') {
+        throw new BadRequestException(`Caja ${cr.registerCode} ya está abierta`);
+      }
+
+      const target = data?.openingBalance !== undefined
+        ? Number(data.openingBalance)
+        : Number(cr.currentBalance);
+      const delta = Math.round((target - Number(cr.currentBalance)) * 100) / 100;
+
+      cr.status = 'open';
+      cr.lastOpeningDate = new Date();
+      cr.openingBalance = target;
+      await crRepo.save(cr);
+
+      if (delta > 0.009) {
+        // La diferencia se fondea con recibo de fondo (tope = autorizado).
+        await this.createFundReceipt(
+          companyId,
+          cr,
+          { ...data, amount: delta },
+          manager,
+          'reposición',
+        );
+      } else {
+        // Sin fondeo: solo se registra la reapertura (movimiento interno).
+        const openingNumber = await this.sequenceService.nextFormatted(
+          companyId, 'cash-movement', 'CAJ', { year: 0, padding: 6, manager },
+        );
+        await manager.getRepository(CashMovement).save(
+          manager.getRepository(CashMovement).create({
+            movementNumber: openingNumber,
+            movementDate: new Date(),
+            movementType: 'opening' as const,
+            amount: Number(cr.currentBalance),
+            balanceAfter: Number(cr.currentBalance),
+            description: `Apertura de caja ${cr.registerCode}`,
+            documentType: 'apertura' as const,
+            cashRegisterId: cr.id,
+            companyId,
+          }),
+        );
+      }
+      this.logger.log(`Caja ${cr.registerCode} abierta con saldo $${cr.currentBalance}`);
+      return cr;
     });
-    await this.cashMovementRepo.save(cm);
-
-    this.logger.log(`Caja ${cr.registerCode} abierta con saldo $${cr.currentBalance}`);
-    return cr;
   }
 
   async closeCashRegister(companyId: number, id: string) {
     const cr = await this.findOneCashRegister(companyId, id);
     if (cr.status !== 'open') {
       throw new BadRequestException(`Caja ${cr.registerCode} no está abierta`);
+    }
+        if (Math.abs(Number(cr.currentBalance)) > 0.009) {
+      throw new BadRequestException(
+        `El fondo ${cr.registerCode} tiene un saldo de ${Number(cr.currentBalance).toFixed(2)}. ` +
+          'Devuelva el efectivo a la cuenta bancaria (depósito) antes de cerrar el fondo',
+      );
     }
 
     cr.status = 'closed';
@@ -5792,6 +6299,148 @@ private sameIdSet(a: string[], b: string[]): boolean {
     this.logger.log(`Caja ${cr.registerCode} cerrada con saldo $${cr.currentBalance}`);
     return cr;
   }
+
+  /**
+   * Cambia el importe autorizado o la cuenta bancaria del fondo, con
+   * historial en cash_register_authorizations. Si el nuevo autorizado queda
+   * por debajo del saldo, exige confirmación y devuelve el exceso al banco
+   * (depósito: Débito banco / Crédito fondo).
+   */
+  async updateCashFundAuthorization(
+    companyId: number,
+    id: string,
+    data: any,
+    actor?: { name?: string },
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const crRepo = manager.getRepository(CashRegister);
+      const authRepo = manager.getRepository(CashRegisterAuthorization);
+      const cr = await crRepo.findOne({
+        where: { id, companyId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!cr) throw new NotFoundException(`Caja ${id} no encontrada`);
+
+      const changedBy = actor?.name ?? null;
+      const reference = String(data.authorizationReference ?? data.reference ?? '').trim() || null;
+      const reason = String(data.reason ?? '').trim() || null;
+
+      // ── Cambio de cuenta bancaria vinculada ──
+      if (data.bankAccountId !== undefined && String(data.bankAccountId ?? '') !== (cr.bankAccountId ?? '')) {
+        const newBank = await this.validateFundBankAccount(companyId, data.bankAccountId, cr.currency, manager);
+        if (!newBank) throw new BadRequestException('Seleccione la cuenta bancaria que financia el fondo');
+        await authRepo.save(authRepo.create({
+          cashRegisterId: cr.id, companyId, eventType: 'bank_account',
+          previousBankAccountId: cr.bankAccountId, newBankAccountId: newBank.id,
+          reference, reason, changedBy,
+        }));
+        cr.bankAccountId = newBank.id;
+      }
+
+      // ── Cambio de importe autorizado ──
+      if (data.authorizedAmount !== undefined) {
+        const next = Number(data.authorizedAmount);
+        if (!(next > 0)) throw new BadRequestException('El importe autorizado debe ser mayor que cero');
+        const prev = Number(cr.authorizedAmount ?? 0);
+        if (Math.abs(next - prev) > 0.009) {
+          if (!reference) {
+            throw new BadRequestException('Indique la referencia de la autorización del nuevo importe');
+          }
+          const balance = Number(cr.currentBalance);
+          if (next < balance - 0.009) {
+            if (data.confirmDecrease !== true) {
+              throw new BadRequestException(
+                `El nuevo importe autorizado (${next.toFixed(2)}) es menor que el saldo actual (${balance.toFixed(2)}). ` +
+                  `Se devolverán ${(balance - next).toFixed(2)} al banco. Confirme la operación`,
+              );
+            }
+            if (!cr.bankAccountId) {
+              throw new BadRequestException('El fondo no tiene cuenta bancaria vinculada para devolver el exceso');
+            }
+            const excess = Math.round((balance - next) * 100) / 100;
+            await this.createCashMovement(companyId, {
+              cashRegisterId: cr.id,
+              movementType: 'expense',
+              documentType: 'deposito_cuenta',
+              bankAccountId: cr.bankAccountId,
+              amount: excess,
+              description: `Devolución por disminución del importe autorizado del fondo ${cr.registerCode}`,
+              movementDate: new Date().toISOString().split('T')[0],
+            }, manager);
+          }
+          await authRepo.save(authRepo.create({
+            cashRegisterId: cr.id, companyId, eventType: 'amount',
+            previousAmount: prev || null, newAmount: next,
+            reference, reason, changedBy,
+          }));
+          cr.authorizedAmount = next;
+          cr.authorizedAt = new Date();
+          cr.authorizedBy = changedBy;
+          cr.authorizationReference = reference;
+        }
+      }
+
+      return crRepo.save(cr);
+    });
+  }
+
+  /**
+   * Reposición del fondo: recibo de fondo por defecto por
+   * autorizado − saldo. Un monto distinto exige `confirmOverride: true`.
+   */
+  async replenishCashFund(companyId: number, id: string, data: any) {
+    return this.dataSource.transaction(async (manager) => {
+      const cr = await manager.getRepository(CashRegister).findOne({
+        where: { id, companyId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!cr) throw new NotFoundException(`Caja ${id} no encontrada`);
+      if (cr.status !== 'open') {
+        throw new BadRequestException(`El fondo ${cr.registerCode} no está abierto`);
+      }
+      return this.createFundReceipt(companyId, cr, data, manager, 'reposición');
+    });
+  }
+
+  /**
+   * Reporte de regularización (fondos existentes): pendientes de autorizar,
+   * con saldo sin recibo de apertura o sin cuenta bancaria vinculada.
+   */
+  async getCashFundReconciliationReport(companyId: number) {
+    const regs = await this.cashRegisterRepo.find({ where: { companyId }, order: { registerName: 'ASC' } });
+    const pendingAuthorization: any[] = [];
+    const missingOpeningReceipt: any[] = [];
+    const missingBankAccount: any[] = [];
+    for (const cr of regs) {
+      const balance = Number(cr.currentBalance);
+      const authorized = Number(cr.authorizedAmount);
+      if (!(authorized > 0)) {
+        pendingAuthorization.push({
+          id: cr.id, registerCode: cr.registerCode, registerName: cr.registerName,
+          balance, authorizedAmount: cr.authorizedAmount,
+        });
+        continue;
+      }
+      if (balance > 0.009) {
+        const receipt = await this.cashMovementRepo.findOne({
+          where: { companyId, cashRegisterId: cr.id, fundReceiptKind: 'apertura', status: 'active' },
+        });
+        if (!receipt) {
+          missingOpeningReceipt.push({
+            id: cr.id, registerCode: cr.registerCode, registerName: cr.registerName,
+            balance, authorizedAmount: authorized,
+          });
+        }
+      }
+      if (!cr.bankAccountId) {
+        missingBankAccount.push({
+          id: cr.id, registerCode: cr.registerCode, registerName: cr.registerName,
+          balance, authorizedAmount: authorized,
+        });
+      }
+    }
+    return { pendingAuthorization, missingOpeningReceipt, missingBankAccount };
+  }  
 
   async performCashAudit(companyId: number, id: string, physicalBalance: number) {
     const cr = await this.findOneCashRegister(companyId, id);
@@ -5900,14 +6549,18 @@ private sameIdSet(a: string[], b: string[]): boolean {
   }
 
   /** Caja abierta de la empresa, con saldo suficiente si es un egreso. */
-  private async findOpenCashRegisterFor(
+    private async findOpenCashRegisterFor(
     companyId: number,
     cashRegisterId: string,
     expenseAmount: number | null,
     manager?: EntityManager,
+    forUpdate = false,
   ): Promise<CashRegister> {
     const crRepo = manager ? manager.getRepository(CashRegister) : this.cashRegisterRepo;
-    const cr = await crRepo.findOne({ where: { id: cashRegisterId, companyId } });
+    const cr = await crRepo.findOne({
+      where: { id: cashRegisterId, companyId },
+      ...(forUpdate ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    });
     if (!cr) throw new NotFoundException(`Caja ${cashRegisterId} no encontrada`);
     if (cr.status !== 'open') {
       throw new BadRequestException(`La caja ${cr.registerCode} no está abierta`);
@@ -6530,11 +7183,22 @@ private sameIdSet(a: string[], b: string[]): boolean {
 
     // El ingreso en Banco del depósito se anula al final, con el movimiento ya
     // marcado, para que la anulación del comprobante no reprocese este egreso.
-    const deposit = await this.findCashDepositTransaction(companyId, cm, manager);
+      const deposit = await this.findCashDepositTransaction(companyId, cm, manager);
     if (deposit && deposit.operationStatus !== 'cancelled') {
       await this.cancelBankTransactionInTx(companyId, deposit, manager);
     }
-  }
+
+    // Fondeo desde Caja (recibo de fondo / "Otros cobros" 35-37-40): el
+    // comprobante bancario vinculado se anula con el movimiento.
+    if (cm.bankTransactionId) {
+      const linkedTx = await manager.getRepository(BankTransaction).findOne({
+        where: { id: cm.bankTransactionId, companyId },
+      });
+      if (linkedTx && linkedTx.operationStatus !== 'cancelled') {
+        await this.cancelBankTransactionInTx(companyId, linkedTx, manager);
+      }
+    }
+  }   
 
   /** Deshace la anulación de un comprobante de caja (operación inversa de {@link cancelCashMovement}). */
   async restoreCashMovement(companyId: number, id: string) {
@@ -6589,11 +7253,21 @@ private sameIdSet(a: string[], b: string[]): boolean {
 
     // El ingreso en Banco del depósito se restaura al final, con el movimiento
     // ya activo, para que la restauración del comprobante no lo reprocese.
-    const deposit = await this.findCashDepositTransaction(companyId, cm, manager);
+        const deposit = await this.findCashDepositTransaction(companyId, cm, manager);
     if (deposit && deposit.operationStatus === 'cancelled') {
       await this.restoreBankTransactionInTx(companyId, deposit, manager);
     }
-  }
+
+    // El comprobante bancario del fondeo se restaura con el movimiento.
+    if (cm.bankTransactionId) {
+      const linkedTx = await manager.getRepository(BankTransaction).findOne({
+        where: { id: cm.bankTransactionId, companyId },
+      });
+      if (linkedTx && linkedTx.operationStatus === 'cancelled') {
+        await this.restoreBankTransactionInTx(companyId, linkedTx, manager);
+      }
+    }
+  }  
 
   /**
    * Edita un comprobante de caja. El cambio de importe o fecha se propaga al
@@ -6611,6 +7285,12 @@ private sameIdSet(a: string[], b: string[]): boolean {
       if (cm.documentType === 'transferencia_fondos') {
         throw new BadRequestException(
           'Las transferencias entre fondos no se editan; anule el comprobante y regístrelo de nuevo',
+        );
+      }
+      // Los recibos de fondo no se editan: anule y registre de nuevo.
+      if (cm.fundReceiptKind) {
+        throw new BadRequestException(
+          'Los recibos de fondo no se editan; anule el comprobante y registre la operación de nuevo',
         );
       }
       const cr = await this.findOpenCashRegisterFor(companyId, cm.cashRegisterId, null, manager);

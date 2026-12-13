@@ -102,6 +102,7 @@ export class BankTransactionsComponent implements OnInit {
     feeAccount: '',
     feeAmount: 0,
     cashRegisterId: '',
+    authorizationReference: '',
   };
 
   get isOpeningEntry(): boolean {
@@ -112,8 +113,17 @@ export class BankTransactionsComponent implements OnInit {
     return this.isIncome && !this.isOpeningEntry && this.form.counterpartConceptCode === '24';
   }
   
-  get isPettyFund(): boolean {
-    return !this.isIncome && !this.isOpeningEntry && this.form.counterpartConceptCode === '35';
+    get isPettyFund(): boolean {
+    return (
+      !this.isIncome &&
+      !this.isOpeningEntry &&
+      ['35', '37', '40'].includes(this.form.counterpartConceptCode)
+    );
+  }
+ 
+    /** Concepto 40 (Ampliación del fondo fijo): sube el autorizado, exige referencia. */
+  get isFundIncrease(): boolean {
+    return this.isPettyFund && this.form.counterpartConceptCode === '40';
   }
 
   depositFundOptions = computed(() => {
@@ -163,7 +173,7 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   private static readonly BANK_INCOME_EXCLUDED = ['28', '80', '81'];
-  private static readonly BANK_EXCLUDED = ['100'];
+  private static readonly BANK_EXCLUDED = ['29', '34', '98', '100'];
 
   conceptOptions = computed(() =>
     this.counterpartConcepts().filter(
@@ -301,7 +311,11 @@ export class BankTransactionsComponent implements OnInit {
     if (this.isAdvanceCollection) {
       this.form.counterpartyAccount = '430';
       this.accountQuery = '430';
-    } else if (this.isAdvancePayment) {
+    } else if (this.isDietAdvance) {
+      this.form.counterpartyAccount = '';
+      this.accountQuery = '';
+      this.form.advanceDebitSubaccount = '';
+    }else if (this.isAdvancePayment) {
       // Concepto 27: la cuenta deudora queda fija en la 146; solo se elige subcuenta.
       this.form.counterpartyAccount = this.ADVANCE_PAYMENT_ACCOUNT;
       this.accountQuery = this.ADVANCE_PAYMENT_ACCOUNT;
@@ -625,8 +639,14 @@ export class BankTransactionsComponent implements OnInit {
   }
 
     /** Concepto 30 — Intereses y Comisiones Bancarias: débito fijo a la 835-0010. */
-  get isBankCharge(): boolean {
+    get isBankCharge(): boolean {
     return !this.isIncome && this.form.counterpartConceptCode === '30';
+  }
+
+  /** Concepto 94 (Anticipo de dietas): débito a una subcuenta de la 161. */
+  readonly DIET_ADVANCE_ACCOUNT = '161';
+  get isDietAdvance(): boolean {
+    return !this.isIncome && !this.isOpeningEntry && this.form.counterpartConceptCode === '94';
   }
 
   /** Concepto 32 — Oblig. con Presupuesto (sí oblig.): liquida CxP del presupuesto estatal. */
@@ -1027,6 +1047,15 @@ export class BankTransactionsComponent implements OnInit {
     this.accountSelectOptions().filter((o) => o.isSub && o.parentCode === this.ADVANCE_PAYMENT_ACCOUNT),
   );
 
+    /** Opciones de cuenta deudora del concepto 94: la 161 o sus subcuentas. */
+  dietAccountOptions = computed(() => {
+    const all = this.accountSelectOptions();
+    const parent = all.find((o) => o.value === this.DIET_ADVANCE_ACCOUNT && !o.isSub);
+    const subs = all.filter((o) => o.isSub && o.parentCode === this.DIET_ADVANCE_ACCOUNT);
+    const opts = subs.length ? subs : parent ? [parent] : [];
+    return opts.map((o) => ({ value: o.value, label: `${o.label}` }));
+  });
+
   feeAccountOptions() {
     return this.typedAccountOptions('expense', this.feeAccountQuery);
   }
@@ -1274,6 +1303,7 @@ export class BankTransactionsComponent implements OnInit {
       feeAccount: tx.feeAccount || '',
       feeAmount: Number(tx.feeAmount || 0),
       cashRegisterId: tx.cashRegisterId || '',
+    authorizationReference: '',
     };
     this.accountQuery = tx.counterpartyAccount
       ? this.accountingAccountLabel(tx.counterpartyAccount)
@@ -1444,10 +1474,14 @@ export class BankTransactionsComponent implements OnInit {
         this.showToast('Seleccione el fondo de pagos menores que recibe el financiamiento', 'error');
         return;
       }
+      if (this.isFundIncrease && !this.editingTx() && !this.form.authorizationReference?.trim()) {
+        this.showToast('Indique la referencia de la autorización del nuevo importe del fondo', 'error');
+        return;
+      }  
       if (this.isReceivableSettlement && !this.selectedReceivableIds().length) {
-  this.showToast('Seleccione la(s) obligación(es) de cobro a liquidar', 'error');
-  return;
-}
+        this.showToast('Seleccione la(s) obligación(es) de cobro a liquidar', 'error');
+        return;
+      }
       if (this.isReceivableSettlement && this.remainingAfterPayment() < -0.009) {
         this.showToast(
           `El monto excede el saldo pendiente de la obligación (${this.formatCurrency(this.receivableAvailable())})`,
@@ -1468,6 +1502,10 @@ export class BankTransactionsComponent implements OnInit {
       }
             if (this.isAdvancePayment && this.advanceDebitSubOptions().length && !this.form.advanceDebitSubaccount) {
         this.showToast(`Seleccione la subcuenta de la ${this.ADVANCE_PAYMENT_ACCOUNT}`, 'error');
+        return;
+      }
+            if (this.isDietAdvance && !this.form.counterpartyAccount) {
+        this.showToast('Seleccione la subcuenta de Anticipos a Justificar (161)', 'error');
         return;
       }
 
@@ -1542,10 +1580,10 @@ export class BankTransactionsComponent implements OnInit {
 
       // Concepto 27: se envía la subcuenta elegida (o la 146 si no hay subcuenta).
       // Concepto 26: se envía la 430 fija y la subcuenta va en `incomeSubaccount`.
-      if (this.isAdvancePayment) {
+            if (this.isAdvancePayment) {
         basePayload.counterpartyAccount =
           this.form.advanceDebitSubaccount || this.ADVANCE_PAYMENT_ACCOUNT;
-      } else if (this.isAdvanceCollection) {
+      } else if (this.isAdvanceCollection || this.isDietAdvance) {
         basePayload.counterpartyAccount = this.form.counterpartyAccount || null;
       } else {
         basePayload.counterpartyAccount = null;
@@ -1553,6 +1591,10 @@ export class BankTransactionsComponent implements OnInit {
       basePayload.cashRegisterId = this.isCashDeposit || this.isPettyFund
         ? this.form.cashRegisterId || null
         : null;
+
+      if (this.isFundIncrease) {
+        basePayload.authorizationReference = this.form.authorizationReference?.trim() || null;
+      }
 
       basePayload.counterpartyName = this.form.counterpartyName || null;
 
@@ -1646,6 +1688,7 @@ if (wasPayable || isPayableNow) {
       feeAccount: '',
       feeAmount: 0,
       cashRegisterId: '',
+      authorizationReference: '',
     };
     this.accountQuery = '';
     this.incomeAccountQuery = '';

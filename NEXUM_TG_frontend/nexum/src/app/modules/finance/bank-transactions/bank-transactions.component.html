@@ -241,9 +241,20 @@
                 }
               </select>
               <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Se genera un "Otros cobros" en Caja por el monto financiado.
+Se genera un "Otros cobros" en Caja por el monto recibido del banco.
                 @if (editingTx()?.cashRegisterId) { El fondo destino no se puede cambiar. }
               </p>
+                          @if (isFundIncrease) {
+              <div class="sm:col-span-2 mt-3">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Referencia de la autorización del nuevo importe *</label>
+                <input [(ngModel)]="form.authorizationReference" name="authorizationReference"
+                       class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                       placeholder="Resolución o autorización del jefe de la entidad" />
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  El concepto 40 amplía el importe autorizado del fondo; la referencia queda en su historial de autorización.
+                </p>
+              </div>
+            }
             </div>
           }
           <!-- Cliente (en Otros cobros el tercero también puede ser un trabajador) -->
@@ -530,6 +541,26 @@
               </p>
             </div>
           }
+
+          <!-- Concepto 94 (Anticipo de dietas): débito a subcuenta de la 161 -->
+          @if (isDietAdvance) {
+            <div class="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900/40 p-3">
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cuenta deudora</label>
+              <input value="161 — Anticipos a Justificar" readonly
+                     class="w-full border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-900/50 dark:text-white text-sm" />
+              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 mt-3">Subcuenta de dietas *</label>
+              <select [(ngModel)]="form.counterpartyAccount" name="dietAdvanceAccount"
+                      class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="">Seleccionar subcuenta</option>
+                @for (o of dietAccountOptions(); track o.value) {
+                  <option [value]="o.value">{{ o.label }}</option>
+                }
+              </select>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">
+                El asiento debita la subcuenta de Anticipos a Justificar y acredita el banco por el total del comprobante.
+              </p>
+            </div>
+          }          
 
           <!-- Conceptos con cuenta de ingreso del nomenclador (19 con comisión, 22 y 23 sin ella) -->
           @if (isIncomeAccountConcept) {

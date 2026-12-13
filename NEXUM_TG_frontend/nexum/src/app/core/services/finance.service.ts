@@ -226,8 +226,8 @@ export class FinanceService {
     return this.http.put(`${this.apiUrl}/finance/cash-registers/${id}`, data);
   }
 
-  openCashRegister(id: string, openingBalance?: number): Observable<any> {
-    return this.http.post(`${this.apiUrl}/finance/cash-registers/${id}/open`, { openingBalance });
+  openCashRegister(id: string, data?: any): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/cash-registers/${id}/open`, data || {});
   }
 
   closeCashRegister(id: string): Observable<any> {
@@ -260,6 +260,18 @@ export class FinanceService {
 
   updateCashMovement(id: string, data: any): Observable<any> {
     return this.http.put(`${this.apiUrl}/finance/cash-movements/${id}`, data);
+  }
+
+    updateCashFundAuthorization(id: string, data: any): Observable<any> {
+    return this.http.put(`${this.apiUrl}/finance/cash-registers/${id}/authorization`, data);
+  }
+
+  replenishCashFund(id: string, data: any): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/cash-registers/${id}/replenish`, data);
+  }
+
+  getCashFundReconciliation(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/finance/cash-registers/fund-reconciliation`);
   }
 
   cancelCashMovement(id: string): Observable<any> {

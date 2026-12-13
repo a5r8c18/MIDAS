@@ -110,6 +110,22 @@ export class CashMovement {
     vouchers?: { id: string; status: string }[];
   } | null;
 
+    /** 'apertura' | 'reposición': el recibo es de fondeo del fondo, no de cobro. */
+  @Column({ name: 'fund_receipt_kind', type: 'varchar', length: 20, nullable: true })
+  fundReceiptKind: 'apertura' | 'reposición' | null;
+
+  /** Cuenta bancaria que financió este recibo (snapshot del vínculo del fondo). */
+  @Column({ name: 'bank_account_id', type: 'uuid', nullable: true })
+  bankAccountId: string | null;
+
+  /** Número del documento bancario (extracción/cheque) que respalda la salida de efectivo. */
+  @Column({ name: 'bank_document_number', type: 'varchar', length: 100, nullable: true })
+  bankDocumentNumber: string | null;
+
+  /** Comprobante bancario generado por este movimiento (fondeo desde Caja). */
+  @Column({ name: 'bank_transaction_id', type: 'uuid', nullable: true })
+  bankTransactionId: string | null;
+  
   @Column({ name: 'cash_register_id', type: 'uuid' })
   cashRegisterId: string;
 

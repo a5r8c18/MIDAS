@@ -10,6 +10,8 @@ import {
 } from 'typeorm';
 import { Company } from './company.entity';
 import { CashMovement } from './cash-movement.entity';
+import { BankAccount } from './bank-account.entity';
+import { CashRegisterAuthorization } from './cash-register-authorization.entity';
 
 @Entity('cash_registers')
 export class CashRegister {
@@ -90,6 +92,30 @@ export class CashRegister {
 
   @Column({ name: 'notes', type: 'text', nullable: true })
   notes: string | null;
+
+    /** Importe autorizado del fondo (Res. 494/2016). NULL = pendiente de autorizar. */
+  @Column({ name: 'authorized_amount', type: 'decimal', precision: 14, scale: 2, nullable: true })
+  authorizedAmount: number | null;
+
+  /** Cuenta bancaria (109-119) que financia el fondo. */
+  @Column({ name: 'bank_account_id', type: 'uuid', nullable: true })
+  bankAccountId: string | null;
+
+  @Column({ name: 'authorized_at', type: 'timestamp', nullable: true })
+  authorizedAt: Date | null;
+
+  @Column({ name: 'authorized_by', type: 'varchar', length: 200, nullable: true })
+  authorizedBy: string | null;
+
+  @Column({ name: 'authorization_reference', type: 'varchar', length: 200, nullable: true })
+  authorizationReference: string | null;
+
+  @ManyToOne(() => BankAccount, { nullable: true })
+  @JoinColumn({ name: 'bank_account_id' })
+  bankAccount: BankAccount | null;
+
+  @OneToMany(() => CashRegisterAuthorization, (a) => a.cashRegister)
+  authorizations: CashRegisterAuthorization[];
 
   @Column({ name: 'company_id', type: 'integer' })
   companyId: number;

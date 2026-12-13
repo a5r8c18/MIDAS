@@ -378,6 +378,16 @@ function generateOwnProductionForInputSubaccounts(parentCode: string, parentName
  * Ingresos Financieros.
  */
 export const GLOBAL_SUBACCOUNTS: Record<string, { parentName: string; items: Record<string, string> }> = {
+  '161': {
+    parentName: 'Anticipos a Justificar',
+    items: {
+      '0010': 'Viáticos',
+      '0020': 'Otros pagos menores pendientes',
+      '0030': 'Tarjetas magnéticas combustible',
+      '0040': 'Dietas',
+      '0050': 'Gastos menores',
+    },
+  },
   '835': {
     parentName: 'Gastos Financieros',
     items: {
