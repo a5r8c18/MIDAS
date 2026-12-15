@@ -35,6 +35,9 @@ export class InventoryWarehouse {
   @Column({ name: 'product_unit', length: 20, default: 'und' })
   productUnit: string;
 
+  @Column({ type: 'varchar', length: 20, default: 'mercancia' })
+  category: string;  
+
   @Column({ name: 'warehouse_id', length: 50 })
   warehouseId: string;
 

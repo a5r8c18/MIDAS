@@ -1,0 +1,107 @@
+<div class="p-6 space-y-6">
+  <div class="flex items-center justify-between">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Reportes</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Comprobación de saldos — Finanzas vs Contabilidad</p>
+    </div>
+    <button (click)="load()" [disabled]="isLoading()"
+            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors">
+      {{ isLoading() ? 'Cargando...' : 'Actualizar' }}
+    </button>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-4">
+    <select [(ngModel)]="typeFilter" (ngModelChange)="setTypeFilter($event)"
+            class="border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm">
+      <option value="">Todos los tipos</option>
+      <option value="Banco">Banco</option>
+      <option value="Caja">Caja</option>
+      <option value="Cobro anticipado">Cobro anticipado</option>
+      <option value="Pago anticipado">Pago anticipado</option>
+      <option value="CxC">CxC</option>
+      <option value="CxP">CxP</option>
+    </select>
+    <label class="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+      <input type="checkbox" [ngModel]="onlyDifferences()" (ngModelChange)="setOnlyDifferences($event)" class="rounded border-slate-300" />
+      Solo con diferencia
+    </label>
+    <label class="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+  <input type="checkbox" [ngModel]="includeDrafts()" (ngModelChange)="setIncludeDrafts($event)" class="rounded border-slate-300" />
+  Incluir borradores
+</label>
+  </div>
+
+  @if (hasError()) {
+    <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 text-sm text-red-600 dark:text-red-400">
+      No se pudo cargar el reporte. Intente nuevamente.
+    </div>
+  }
+
+  <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 dark:bg-slate-900/50">
+        <tr>
+          <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Tipo de operación</th>
+          <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Cuenta</th>
+          <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Importe Finanzas</th>
+          <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Importe Contabilidad</th>
+          <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Diferencia</th>
+          <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Descripción</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+        @for (g of pagedGroups(); track g.type) {
+          <tr class="bg-slate-100/70 dark:bg-slate-900/40">
+            <td colspan="6" class="px-4 py-2 font-semibold text-slate-800 dark:text-slate-200">
+              {{ g.type }}
+            </td>
+          </tr>
+          @for (r of g.rows; track r.id) {
+            <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+              <td class="px-4 py-3"></td>
+              <td class="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">
+                {{ r.accountCode || '—' }}
+              </td>
+              <td class="px-4 py-3 text-right font-medium text-slate-900 dark:text-white">
+                {{ formatAmount(r.financeBalance) }}
+              </td>
+              <td class="px-4 py-3 text-right text-slate-700 dark:text-slate-300">
+                {{ formatAmount(r.accountingBalance) }}
+              </td>
+              <td class="px-4 py-3 text-right font-semibold"
+                  [class]="Math.abs(r.difference) > 0.004 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'">
+                {{ formatAmount(r.difference) }}
+              </td>
+              <td class="px-4 py-3 text-slate-600 dark:text-slate-400">{{ r.accountName || '—' }}</td>
+            </tr>
+          }
+        } @empty {
+          <tr>
+            <td colspan="6" class="px-4 py-8 text-center text-slate-400">
+              {{ isLoading() ? 'Cargando...' : 'Sin datos para mostrar' }}
+            </td>
+          </tr>
+        }
+      </tbody>
+      @if (filteredRows().length) {
+        <tfoot class="bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-700">
+          <tr>
+            <td colspan="2" class="px-4 py-3 font-semibold text-slate-700 dark:text-slate-300">Totales</td>
+            <td class="px-4 py-3 text-right font-semibold text-slate-900 dark:text-white">{{ formatAmount(totals().finance) }}</td>
+            <td class="px-4 py-3 text-right font-semibold text-slate-900 dark:text-white">{{ formatAmount(totals().accounting) }}</td>
+            <td class="px-4 py-3 text-right font-semibold"
+                [class]="Math.abs(totals().difference) > 0.004 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'">
+              {{ formatAmount(totals().difference) }}
+            </td>
+            <td class="px-4 py-3"></td>
+          </tr>
+        </tfoot>
+      }
+    </table>
+    @if (paginationConfig().totalPages > 1) {
+      <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-700">
+        <app-pagination [config]="paginationConfig()" (pageChange)="onPageChange($event)" />
+      </div>
+    }
+  </div>
+</div>

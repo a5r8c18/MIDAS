@@ -298,12 +298,30 @@ export class PhysicalCountService {
       const products = await this.productRepo.find({
         where: { companyId, productCode: In(productCodes) },
       });
-      const productCategoryByCode = new Map(products.map((p) => [p.productCode, p.category]));
+            const productCategoryByCode = new Map(products.map((p) => [p.productCode, p.category]));
+
+      // La categoría del ajuste la define el stock (inventory_warehouse),
+      // que es la que manda en la cuenta contable.
+      const stockCategoryRows: { product_code: string; category: string | null }[] =
+        await this.dataSource.query(
+          `SELECT DISTINCT ON (product_code) product_code, category
+             FROM inventory_warehouse
+            WHERE company_id = $1 AND warehouse_id = $2 AND product_code = ANY($3)
+            ORDER BY product_code`,
+          [companyId, count.warehouseId, productCodes],
+        );
+      const stockCategoryByCode = new Map(
+        stockCategoryRows.map((r) => [r.product_code, r.category || 'mercancia']),
+      );
 
       for (const item of items) {
         if (item.difference === 0) continue;
 
-        const category = productCategoryByCode.get(item.productCode) || 'mercancia';
+        const category = (
+          stockCategoryByCode.get(item.productCode) ||
+          productCategoryByCode.get(item.productCode) ||
+          'mercancia'
+        ) as 'insumo' | 'mercancia' | 'produccion';
 
         // Códigos de ajuste por categoría: insumo (105/1104), mercancía (205/2104), producción (305/3104)
         const entryCode = category === 'insumo' ? '105' : category === 'produccion' ? '305' : '205';

@@ -1,12 +1,14 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Repository, DataSource } from 'typeorm';
 import { Payroll } from '../entities/payroll.entity';
 import { PayrollItem } from '../entities/payroll-item.entity';
 import { Employee } from '../entities/employee.entity';
 import { JobPosition } from '../entities/job-position.entity';
 import { buildAccreditationDbf } from './accreditation-dbf';
+import { AccountMappingService } from '../accounting/account-mapping.service';
+import { MappingType } from '../entities/account-mapping.entity';
 import { round2 } from './payroll-calculations';
 import {
   PayrollConcept,
@@ -120,6 +122,10 @@ export class HrReportService {
     private readonly employeeRepo: Repository<Employee>,
     @InjectRepository(JobPosition)
     private readonly positionRepo: Repository<JobPosition>,
+    @InjectRepository(PayrollItem)
+    private readonly payrollItemRepo: Repository<PayrollItem>,
+    private readonly accountMappingService: AccountMappingService,
+    private readonly dataSource: DataSource,    
   ) {}
 
   /**
@@ -523,5 +529,137 @@ export class HrReportService {
         };
       })
       .sort((a, b) => a.positionName.localeCompare(b.positionName));
+  }
+
+    /**
+   * Comprobación de saldos de las provisiones de nómina: una fila por cuenta
+   * (492 Provisión para Vacaciones y 500 Provisión para Subsidios)
+   * comparando el saldo que arroja el módulo de nómina con el saldo de los
+   * comprobantes contables posteados.
+   */
+  async payrollBalanceCheck(companyId: number, includeDrafts = true) {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+
+    // Cuentas configuradas en el mapeo de cuentas (con el defecto del
+    // nomenclador 2016 si la empresa no las personalizó).
+    const [vacationAccount, subsidyAccount] = await Promise.all([
+      this.accountMappingService.getAccountForMapping(
+        companyId,
+        MappingType.PAYROLL_VACATION_PROVISION,
+      ),
+      this.accountMappingService.getAccountForMapping(
+        companyId,
+        MappingType.PAYROLL_SUBSIDY_PROVISION,
+      ),
+    ]);
+    const vacationCode = vacationAccount || '492';
+    const subsidyCode = subsidyAccount || '500';
+
+    // ── Saldo según el módulo de nómina ──
+    // 492: el submayor consolidado reproduce la provisión (devenga
+    // vacationProvision y consume el bruto de vacaciones/liquidación).
+    const vacationBalances = await this.vacationBalances(companyId, '9999-12');
+    let vacationModule = 0;
+    for (const b of vacationBalances.values()) vacationModule += b.amount;
+
+    // 500: devengado = 1,5 % de (bruto + provisión de vacaciones) de las
+    // líneas de nóminas gravadas por tributos patronales, con la misma
+    // aritmética en milésimas de centavo del comprobante de impuestos; menos
+    // lo cancelado por las nóminas de subsidio (comprobante SUB-).
+    const itemRows = await this.payrollRepo
+      .createQueryBuilder('p')
+      .innerJoin('p.items', 'i')
+      .select('p.id', 'payrollId')
+      .addSelect('p.concept', 'concept')
+      .addSelect('i.grossSalary', 'grossSalary')
+      .addSelect('i.vacationProvision', 'vacationProvision')
+      .where('p.companyId = :companyId', { companyId })
+      .andWhere('p.status IN (:...statuses)', {
+        statuses: ['processed', 'paid'],
+      })
+      .getRawMany<Record<string, string | null>>();
+
+    const provisionByPayroll = new Map<number, number>();
+    for (const r of itemRows) {
+      if (!EMPLOYER_TAX_CONCEPTS.includes(r.concept as PayrollConcept)) continue;
+      const pid = Number(r.payrollId);
+      const baseCents = Math.round(
+        (Number(r.grossSalary || 0) + Number(r.vacationProvision || 0)) * 100,
+      );
+      provisionByPayroll.set(pid, (provisionByPayroll.get(pid) || 0) + baseCents * 15);
+    }
+    let subsidyProvisionCents = 0;
+    for (const milli of provisionByPayroll.values()) {
+      subsidyProvisionCents += Math.round(milli / 1000);
+    }
+    const subsidyProvisionCredit = r2(subsidyProvisionCents / 100);
+
+    const subsidyPayrolls = await this.payrollRepo.find({
+      where: {
+        companyId,
+        concept: 'subsidio',
+        status: In(['processed', 'paid']),
+      },
+    });
+    const subsidyDebits = subsidyPayrolls.reduce(
+      (s, p) => s + Number(p.totalNet || 0),
+      0,
+    );
+    const subsidyModule = r2(subsidyProvisionCredit - subsidyDebits);
+
+    // ── Saldo según contabilidad (comprobantes posteados) ──
+      // ── Saldo según contabilidad (comprobantes posteados) ──
+    const statusFilter = includeDrafts
+      ? "v.status <> 'cancelled'"
+      : "v.status = 'posted'";
+    const codeRows = (await this.dataSource.query(
+      `SELECT COALESCE(NULLIF(vl.subaccount_code, ''), vl.account_code) AS code,
+              MAX(a.nature) AS nature,
+              SUM(vl.debit) AS debit,
+              SUM(vl.credit) AS credit
+         FROM voucher_lines vl
+         INNER JOIN vouchers v ON v.id = vl.voucher_id
+         LEFT JOIN accounts a ON a.id = vl.account_id
+        WHERE v.company_id = $1
+          AND ${statusFilter}
+        GROUP BY 1`,
+      [companyId],
+    )) as { code: string; nature: string | null; debit: string; credit: string }[];
+
+    const balanceOf = (target: string) => {
+      let balance = 0;
+      for (const r of codeRows) {
+        const code = String(r.code || '');
+        if (code !== target && !code.startsWith(`${target}-`)) continue;
+        balance +=
+          r.nature === 'deudora'
+            ? Number(r.debit) - Number(r.credit)
+            : Number(r.credit) - Number(r.debit);
+      }
+      return r2(balance);
+    };
+
+    const rows = [
+      {
+        accountCode: vacationCode,
+        description: 'Provisión para Vacaciones',
+        payrollBalance: r2(vacationModule),
+      },
+      {
+        accountCode: subsidyCode,
+        description:
+          'Provisión para el pago de subsidios de seguridad social a corto plazo',
+        payrollBalance: subsidyModule,
+      },
+    ];
+
+    return rows.map((r) => {
+      const accountingBalance = balanceOf(r.accountCode);
+      return {
+        ...r,
+        accountingBalance,
+        difference: r2(r.payrollBalance - accountingBalance),
+      };
+    });
   }
 }

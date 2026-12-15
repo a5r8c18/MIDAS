@@ -281,4 +281,10 @@ export class FinanceService {
   restoreCashMovement(id: string): Observable<any> {
     return this.http.post(`${this.apiUrl}/finance/cash-movements/${id}/restore-annulment`, {});
   }
+  
+  getBalanceCheckReport(includeDrafts = true): Observable<any> {
+  return this.http.get(`${this.apiUrl}/finance/reports/balance-check`, {
+    params: { includeDrafts: includeDrafts ? 'true' : 'false' },
+  });
+}
 }

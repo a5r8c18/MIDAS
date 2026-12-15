@@ -415,6 +415,28 @@ export const GLOBAL_SUBACCOUNTS: Record<string, { parentName: string; items: Rec
       '0090': 'Dividendos ganados',
     },
   },
+  '430': {
+    parentName: 'Cobros Anticipados',
+    items: {
+      '0010': 'Dentro del Órgano u Organismo',
+      '0020': 'Fuera del Órgano u Organismo',
+      '0030': 'En el Extranjero',
+      '0040': 'Dentro del Grupo Empresarial',
+      '0050': 'Sector Cooperativo',
+      '0060': 'Personas Naturales',
+    },
+  },  
+   '146': {
+    parentName: 'Pagos Anticipados a Suministradores',
+    items: {
+      '0010': 'Dentro del Órgano u Organismo',
+      '0020': 'Fuera del Órgano u Organismo',
+      '0030': 'En el Extranjero',
+      '0040': 'Dentro del Grupo Empresarial',
+      '0050': 'Sector Cooperativo',
+      '0060': 'Personas Naturales',
+    },
+  }, 
 };
 
 /**

@@ -100,6 +100,7 @@ import { BudgetLine } from './entities/budget-line.entity';
 import { BankReconciliation } from './entities/bank-reconciliation.entity';
 import { CashRegister } from './entities/cash-register.entity';
 import { CashMovement } from './entities/cash-movement.entity';
+import { CashRegisterAuthorization } from './entities/cash-register-authorization.entity';
 import { Payroll } from './entities/payroll.entity';
 import { MonitoringModule } from './monitoring/monitoring.module';
 import { PayrollItem } from './entities/payroll-item.entity';
@@ -197,6 +198,7 @@ import { DocumentSequence } from './entities/document-sequence.entity';
           BankReconciliation,
           CashRegister,
           CashMovement,
+          CashRegisterAuthorization,
           Payroll,
           PayrollItem,
           EmployeeContract,

@@ -14,6 +14,7 @@ import { CUBAN_DEPRECIATION_CATALOG } from '../seeds/depreciation-catalog-cuba.s
 import { VoucherService } from '../accounting/voucher.service';
 import { AccountMappingService } from '../accounting/account-mapping.service';
 import { MappingType } from '../entities/account-mapping.entity';
+import { Account } from '../entities/account.entity';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction, AuditResource } from '../entities/audit-log.entity';
 import { FinanceService } from '../finance/finance.service';
@@ -2457,5 +2458,153 @@ export class FixedAssetsService {
     costCenterId: string,
   ): Promise<CostCenter | null> {
     return this.costCenterRepo.findOneBy({ id: costCenterId, companyId });
+  }
+
+    /**
+   * Conciliación de saldos de activos fijos: para cada cuenta contable que
+   * usa el módulo (cuentas de activo, depreciación acumulada 375 y
+   * superávit de revalorización 613) compara el saldo del submayor de AFT
+   * con el saldo del libro mayor. Misma lógica que los reportes de
+   * Finanzas, Inventario y Nómina: saldo final por cuenta + includeDrafts.
+   */
+  async getBalanceCheckReport(companyId: number, includeDrafts = true) {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+
+    const defaultAssetAccount =
+      (await this.accountMappingService.getAccountForMapping(
+        companyId,
+        MappingType.FIXED_ASSET_ACQUISITION,
+      )) || '240';
+    const accumulatedAccount =
+      (await this.accountMappingService.getAccountForMapping(
+        companyId,
+        MappingType.FIXED_ASSET_ACCUMULATED_DEPRECIATION,
+      )) || '375';
+    const revaluationAccount =
+      (await this.accountMappingService.getAccountForMapping(
+        companyId,
+        MappingType.FIXED_ASSET_REVALUATION,
+      )) || '613';
+
+    // Solo activos vigentes: la baja revierte el comprobante, así que el
+    // activo dispuesto sale de ambos lados de la conciliación.
+    const assets = await this.assetRepo.find({ where: { companyId } });
+    const live = assets.filter((a) => a.status !== 'disposed');
+
+    interface Group {
+      code: string;
+      kind: string;
+      aftRaw: number;
+    }
+    const groups = new Map<string, Group>();
+    const add = (code: string, kind: string, aftRaw: number) => {
+      const key = (code || '').trim();
+      if (!key) return;
+      const g = groups.get(key) || { code: key, kind, aftRaw: 0 };
+      g.aftRaw = r2(g.aftRaw + aftRaw);
+      groups.set(key, g);
+    };
+
+    // Cuentas de activo: cada activo puede usar su propia cuenta
+    // (assetAccountCode) o la cuenta configurada por la empresa.
+    const assetCodeOf = (a: FixedAsset) =>
+      (a.assetAccountCode || '').trim() || defaultAssetAccount;
+    for (const code of [...new Set(live.map(assetCodeOf))]) {
+      const total = live
+        .filter((a) => assetCodeOf(a) === code)
+        .reduce((s, a) => s + Number(a.acquisitionValue || 0), 0);
+      add(code, 'Activo fijo', total);
+    }
+
+    // Depreciación acumulada y superávit de revalorización son cuentas
+    // acreedoras: se registran en negativo (convención débito−crédito) y el
+    // signo por naturaleza las muestra positivas.
+    add(
+      accumulatedAccount,
+      'Depreciación acumulada',
+      -r2(live.reduce((s, a) => s + Number(a.accumulatedDepreciation || 0), 0)),
+    );
+    add(
+      revaluationAccount,
+      'Revalorización',
+      -r2(live.reduce((s, a) => s + Number(a.revaluationSurplus || 0), 0)),
+    );
+
+    // ── Saldos contables: TODAS las partidas de la empresa ──
+    const statusFilter = includeDrafts
+      ? "v.status <> 'cancelled'"
+      : "v.status = 'posted'";
+    const voucherLines: { code: string; debit: number; credit: number }[] =
+      await this.dataSource.query(
+        `SELECT COALESCE(NULLIF(vl.subaccount_code, ''), vl.account_code) AS code,
+                vl.debit, vl.credit
+           FROM voucher_lines vl
+           INNER JOIN vouchers v ON v.id = vl.voucher_id
+          WHERE v.company_id = $1
+            AND ${statusFilter}`,
+        [companyId],
+      );
+
+    // Cada partida se imputa al grupo de cuenta más específico.
+    const groupCodes = [...groups.keys()].sort((a, b) => b.length - a.length);
+    const accByCode = new Map<string, number>();
+    for (const l of voucherLines) {
+      const code = String(l.code || '');
+      const match = groupCodes.find(
+        (c) => code === c || code.startsWith(`${c}-`),
+      );
+      if (match) {
+        accByCode.set(
+          match,
+          (accByCode.get(match) || 0) +
+            (Number(l.debit) || 0) -
+            (Number(l.credit) || 0),
+        );
+      }
+    }
+
+    // Nombre y naturaleza del nomenclador para cada cuenta del reporte.
+    const nameByCode = new Map<string, string>();
+    const natureByCode = new Map<string, string>();
+    const kindByCode = new Map<string, string>();
+    for (const g of groups.values()) kindByCode.set(g.code, g.kind);
+    if (groupCodes.length) {
+      const accounts = await this.dataSource.getRepository(Account).find({
+        where: { companyId, code: In(groupCodes) },
+      });
+      for (const a of accounts) {
+        nameByCode.set(a.code, a.name);
+        natureByCode.set(a.code, a.nature);
+      }
+    }
+
+    const TYPE_ORDER = ['Activo fijo', 'Depreciación acumulada', 'Revalorización'];
+
+    const result = [...groups.values()].map((g) => {
+      const accounting = r2(accByCode.get(g.code) || 0);
+      // Signo según la naturaleza: acreedora muestra positivo el saldo
+      // acreedor; deudora el saldo deudor.
+      const nature =
+        natureByCode.get(g.code) ||
+        natureByCode.get(g.code.split('-')[0]) ||
+        'deudora';
+      const s = nature === 'acreedora' ? -1 : 1;
+      return {
+        accountCode: g.code,
+        description:
+          nameByCode.get(g.code) || kindByCode.get(g.code) || g.code,
+        kind: g.kind,
+        aftBalance: r2(g.aftRaw * s),
+        accountingBalance: r2(accounting * s),
+        difference: r2((g.aftRaw - accounting) * s),
+      };
+    });
+
+    result.sort(
+      (a, b) =>
+        TYPE_ORDER.indexOf(a.kind) - TYPE_ORDER.indexOf(b.kind) ||
+        a.accountCode.localeCompare(b.accountCode),
+    );
+    return result.map(({ kind, ...row }) => row);
   }
 }

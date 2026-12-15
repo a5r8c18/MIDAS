@@ -832,7 +832,10 @@ export class MovementsService {
       }
 
       const product = await this.productsService.findByCode(companyId, productCode);
-      const category: InventoryCategory = (product?.category as InventoryCategory) || 'mercancia';
+      const category: InventoryCategory =
+        (inventory.category as InventoryCategory) ||
+        (product?.category as InventoryCategory) ||
+        'mercancia';
 
       if (!resolvedWarehouseId) {
         resolvedWarehouseId = inventory.warehouseId;
@@ -1325,7 +1328,7 @@ export class MovementsService {
       throw new NotFoundException(`Almacén ${data.warehouseId} no encontrado`);
     }
 
-    const category = data.category || movType.category;
+    const category = movType.category;
 
     const result = await this.dataSource.transaction(async (manager) => {
       let grandTotal = 0;
@@ -1344,7 +1347,7 @@ export class MovementsService {
           category,
         });
 
-        await this.inventoryWarehouseService.ensureProduct(companyId, {
+        const invRow = await this.inventoryWarehouseService.ensureProduct(companyId, {
           productCode: item.productCode,
           productName: item.productName,
           productDescription: item.productDescription,
@@ -1353,7 +1356,15 @@ export class MovementsService {
           warehouseId: data.warehouseId,
           entity: data.entity,
           location: item.location,
+          category,
         }, manager);
+
+        if (invRow.category !== category) {
+          throw new BadRequestException(
+            `El producto ${item.productCode} es de categoría '${invRow.category}' ` +
+            `en el almacén ${data.warehouseId}; use el código de movimiento de esa categoría.`,
+          );
+        }        
 
         await this.inventoryWarehouseService.updateStock(
           companyId,
@@ -1513,7 +1524,7 @@ export class MovementsService {
       throw new NotFoundException(`Almacén ${data.warehouseId} no encontrado`);
     }
 
-    const category = data.category || movType.category;
+    const category = movType.category;
     const isReturn = isReturnCode(data.movementCode);
     const isPurchaseReturn = isPurchaseReturnCode(data.movementCode);
 
@@ -1546,7 +1557,12 @@ export class MovementsService {
       for (const item of items) {
         const inventories = inventoryMap.get(item.productCode) || [];
         const inventory = inventories.find((inv) => inv.warehouseId === data.warehouseId);
-
+        if (inventory && inventory.category !== category) {
+          throw new BadRequestException(
+            `El producto ${item.productCode} es de categoría '${inventory.category}' ` +
+            `en el almacén ${data.warehouseId}; use el código de movimiento de esa categoría.`,
+          );
+        }
         let unitPrice: number;
         let totalAmount: number;
         const purchasePrice = isPurchaseReturn ? purchaseReturnPrices.get(item.productCode) : undefined;
@@ -1738,7 +1754,7 @@ export class MovementsService {
       );
     }
 
-    const category = data.category || exitMovType.category;
+    const category = exitMovType.category;
 
     for (const item of items) {
       if (item.quantity <= 0) {
@@ -1757,6 +1773,12 @@ export class MovementsService {
       if (sourceInv.stock < item.quantity) {
         throw new BadRequestException(
           `Stock insuficiente para ${item.productCode}. Disponible: ${sourceInv.stock}, Requerido: ${item.quantity}`,
+        );
+      }
+            if (sourceInv.category !== category) {
+        throw new BadRequestException(
+          `El producto ${item.productCode} es de categoría '${sourceInv.category}' ` +
+          `en el almacén origen; use el código de transferencia de esa categoría.`,
         );
       }
     }
@@ -1950,7 +1972,7 @@ export class MovementsService {
       }
     }
 
-    const category = data.category || movType.category;
+    const category = movType.category;
     const productCodes = items.map((i) => i.productCode);
     const inventoryMap = await this.inventoryWarehouseService.findByCodes(companyId, productCodes);
 
@@ -1962,6 +1984,12 @@ export class MovementsService {
       for (const item of items) {
         const inventories = inventoryMap.get(item.productCode) || [];
         const inventory = inventories.find((inv: any) => inv.warehouseId === data.warehouseId);
+            if (inventory && inventory.category !== category) {
+          throw new BadRequestException(
+            `El producto ${item.productCode} es de categoría '${inventory.category}' ` +
+            `en el almacén ${data.warehouseId}; use el código de movimiento de esa categoría.`,
+          );
+        }    
         const unitPrice = toDecimal(inventory?.unitPrice);
         const totalAmount = roundDecimal(unitPrice * item.quantity);
         grandTotal = roundDecimal(grandTotal + totalAmount);

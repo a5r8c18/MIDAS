@@ -38,6 +38,7 @@ export class CashComponent implements OnInit, OnDestroy {
   detailRegister = signal<any>(null);
   detailMovements = signal<any[]>([]);
   isDetailLoading = signal(false);
+  protected readonly Number = Number;
   activeDetailTab = signal<'fondo' | 'operaciones'>('fondo');
   readonly detailTabs = [
     { key: 'fondo', label: 'Fondo de caja' },

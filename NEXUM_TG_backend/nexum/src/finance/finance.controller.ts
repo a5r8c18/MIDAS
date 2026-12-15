@@ -31,6 +31,18 @@ export class FinanceController {
     return this.financeService.getFinanceDashboard(getCompanyId(req));
   }
 
+  // ── Reportes ──
+  @Get('reports/balance-check')
+getBalanceCheckReport(
+  @Req() req: Request,
+  @Query('includeDrafts') includeDrafts?: string,
+) {
+  return this.financeService.getBalanceCheckReport(
+    getCompanyId(req),
+    includeDrafts !== 'false',
+  );
+} 
+
   /**
    * Recalcula la antigüedad de saldos (días de mora, tramo y estado 'overdue')
    * de todas las cuentas por cobrar y por pagar pendientes de la empresa.

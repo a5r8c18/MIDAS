@@ -31,12 +31,14 @@ export class ReportsComponent implements OnInit, OnDestroy {
   private pendingReportRef: { number?: string; movementId?: string } | null = null;
 
   reports = signal<Report[]>([]);
+  balanceRows = signal<any[]>([]);
+  includeDrafts = signal(true);
   isLoading = signal(false);
   hasError = signal(false);
   toast = signal<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // UI state
-  activeTab = signal<'reception' | 'delivery' | 'transfer'>('reception');
+  activeTab = signal<'reception' | 'delivery' | 'transfer' | 'balance'>('reception');
   selectedReport = signal<Report | null>(null);
   currentPage = signal(1);
   pageSize = 10;
@@ -56,7 +58,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
     // Las devoluciones se listan dentro de los vales de entrega.
     if (tab === 'return') {
       this.activeTab.set('delivery');
-    } else if (tab === 'reception' || tab === 'delivery' || tab === 'transfer') {
+    } else if (tab === 'reception' || tab === 'delivery' || tab === 'transfer' || tab === 'balance') {
       this.activeTab.set(tab);
     }
     const number = params.get('number');
@@ -81,6 +83,20 @@ export class ReportsComponent implements OnInit, OnDestroy {
   loadReports(): void {
     this.isLoading.set(true);
     this.hasError.set(false);
+        if (this.activeTab() === 'balance') {
+      this.reportsService.getInventoryBalanceCheck(this.includeDrafts()).subscribe({
+        next: (data) => {
+          this.balanceRows.set(data || []);
+          this.isLoading.set(false);
+        },
+        error: () => {
+          this.hasError.set(true);
+          this.isLoading.set(false);
+          this.showToast('Error al cargar la conciliación de saldos', 'error');
+        },
+      });
+      return;
+    }
     const tab = this.activeTab();
     const f = this.filters();
     const serviceCall = tab === 'reception'
@@ -118,6 +134,11 @@ export class ReportsComponent implements OnInit, OnDestroy {
       }
     });
   }
+
+  setIncludeDrafts(value: boolean): void {
+    this.includeDrafts.set(value);
+    this.loadReports();
+  }  
 
   applyFilters(): void {
     const newFilters: ReportFilters = {
@@ -170,7 +191,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
     this.currentPage.set(page);
   }
 
-  switchTab(tab: 'reception' | 'delivery' | 'transfer'): void {
+  switchTab(tab: 'reception' | 'delivery' | 'transfer' | 'balance'): void {
     this.activeTab.set(tab);
     this.currentPage.set(1);
     this.clearFilters();
@@ -788,5 +809,11 @@ export class ReportsComponent implements OnInit, OnDestroy {
   private showToast(message: string, type: 'success' | 'error'): void {
     this.toast.set({ message, type });
     setTimeout(() => this.toast.set(null), 4000);
+  }
+
+    protected readonly Math = Math;
+
+  balanceTotal(field: 'inventoryValue' | 'accountingBalance' | 'difference'): number {
+    return this.balanceRows().reduce((s, r) => s + Number(r[field] || 0), 0);
   }
 }

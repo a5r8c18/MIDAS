@@ -411,11 +411,27 @@ export class PurchasesService {
           category: p.category,
         });
 
-        // Determinar código de movimiento según categoría del producto
+            // Asegurar el stock en el almacén: su categoría es la autoritativa
+        // para la cuenta contable del inventario.
+        const invRow = await this.inventoryWarehouseService.ensureProduct(companyId, {
+          productCode: p.product_code,
+          productName: p.product_name,
+          productUnit: p.unit,
+          unitPrice: p.unit_price,
+          warehouseId: data.warehouse,
+          entity: data.entity,
+          category: product.category,
+        }, manager);
+        const stockCategory = (invRow.category || product.category) as
+          | 'insumo'
+          | 'mercancia'
+          | 'produccion';
+
+        // Determinar código de movimiento según la categoría del stock
         let movCode = '202'; // Default: Compra mercancía (EMP)
-        if (product.category === 'insumo') {
+        if (stockCategory === 'insumo') {
           movCode = '102';
-        } else if (product.category === 'produccion') {
+        } else if (stockCategory === 'produccion') {
           movCode = '402';
         }
 
@@ -430,20 +446,10 @@ export class PurchasesService {
             totalPrice,
             productUnit: p.unit || 'und',
             expirationDate: p.expiration_date || null,
-            category: product.category,
+            category: stockCategory,
           }),
         );
         products.push(pp);
-
-        // Asegurar producto en inventario del almacén y actualizar stock
-        await this.inventoryWarehouseService.ensureProduct(companyId, {
-          productCode: p.product_code,
-          productName: p.product_name,
-          productUnit: p.unit,
-          unitPrice: p.unit_price,
-          warehouseId: data.warehouse,
-          entity: data.entity,
-        }, manager);
 
         await this.inventoryWarehouseService.updateStock(
           companyId,
@@ -467,7 +473,7 @@ export class PurchasesService {
             movementType: 'entry',
             movementCode: movCode,
             movementDescription: movType?.description || 'Compras a proveedores',
-            category: product.category,
+            category: stockCategory,
             productCode: p.product_code,
             quantity: p.quantity,
             unitPrice: p.unit_price,

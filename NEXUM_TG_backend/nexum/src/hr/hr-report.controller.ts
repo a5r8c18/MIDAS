@@ -100,4 +100,16 @@ export class HrReportController {
   staffingReport(@Req() req: Request) {
     return this.service.staffingReport(getCompanyId(req));
   }
+
+  /** Comprobación de saldos de las provisiones de nómina (492 y 500). */
+  @Get('payroll-balance-check')
+  payrollBalanceCheck(
+    @Req() req: Request,
+    @Query('includeDrafts') includeDrafts?: string,
+  ) {
+    return this.service.payrollBalanceCheck(
+      getCompanyId(req),
+      includeDrafts !== 'false',
+    );
+  }
 }

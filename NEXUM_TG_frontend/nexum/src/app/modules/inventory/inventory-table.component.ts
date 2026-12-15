@@ -145,18 +145,20 @@ export class InventoryTableComponent implements OnInit, OnDestroy {
     };
   }
 
-  get exportData(): ExportData {
+    get exportData(): ExportData {
     return {
       headers: ['Código', 'Nombre', 'Almacén', 'Cantidad', 'Unidad', 'Precio', 'Importe'],
-      data: this.items().map(item => [
-        item.productCode,
-        item.productName,
-        item.warehouse || 'Sin almacén',
-        item.stock.toString(),
-        item.productUnit || 'und',
-        this.formatCurrency(item.unitPrice || 0),
-        this.formatCurrency(item.stock * (item.unitPrice || 0)),
-      ]),
+      data: this.items()
+        .filter(item => Number(item.stock) !== 0)
+        .map(item => [
+          item.productCode,
+          item.productName,
+          item.warehouse || 'Sin almacén',
+          item.stock.toString(),
+          item.productUnit || 'und',
+          this.formatCurrency(item.unitPrice || 0),
+          this.formatCurrency(item.stock * (item.unitPrice || 0)),
+        ]),
       fileName: 'inventario'
     };
   }

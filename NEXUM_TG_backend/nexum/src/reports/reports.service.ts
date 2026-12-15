@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
 import { ReceptionReport } from '../entities/reception-report.entity';
 import { DeliveryReport } from '../entities/delivery-report.entity';
 import { Inventory } from '../entities/inventory.entity';
@@ -8,6 +7,7 @@ import { Movement } from '../entities/movement.entity';
 import { MovementItem } from '../entities/movement-item.entity';
 import { Purchase } from '../entities/purchase.entity';
 import { Warehouse } from '../entities/warehouse.entity';
+import { DataSource, Repository } from 'typeorm';
 
 @Injectable()
 export class ReportsService {
@@ -26,6 +26,7 @@ export class ReportsService {
     private readonly purchaseRepo: Repository<Purchase>,
     @InjectRepository(Warehouse)
     private readonly warehouseRepo: Repository<Warehouse>,
+    private readonly dataSource: DataSource,
   ) {}
 
   /**
@@ -388,5 +389,83 @@ export class ReportsService {
       totalReturns,
       totalPurchases: purchaseCount,
     };
+  }
+
+    /**
+   * Conciliación de saldos de inventario: compara el valor de las
+   * existencias del módulo de inventario (stock × costo promedio) con el
+   * saldo contable de las cuentas de inventario según comprobantes
+   * confirmados (183 insumos, 188 producción terminada, 189 mercancías).
+   */
+  async getInventoryBalanceCheck(companyId: number, includeDrafts = true) {
+    const ACCOUNTS = [
+      { accountCode: '183', category: 'insumo', label: 'Insumos' },
+      { accountCode: '188', category: 'produccion', label: 'Producción terminada' },
+      { accountCode: '189', category: 'mercancia', label: 'Mercancías para la venta' },
+    ];
+
+    // Valor del inventario por categoría de producto.
+    const invRows: { category: string; value: string }[] = await this.dataSource.query(
+      `SELECT COALESCE(iw.category, p.category, 'mercancia') AS category,
+              SUM(iw.stock * iw.unit_price) AS value
+         FROM inventory_warehouse iw
+         LEFT JOIN products p
+           ON p.company_id = iw.company_id AND p.product_code = iw.product_code
+        WHERE iw.company_id = $1 AND iw."isActive" = true
+        GROUP BY 1`,
+      [companyId],
+    );
+    const inventoryByCategory = new Map(
+      invRows.map((r) => [r.category, Number(r.value) || 0]),
+    );
+
+    // Saldos contables por código efectivo (subcuenta si la línea la tiene).
+    const statusFilter = includeDrafts
+      ? "v.status <> 'cancelled'"
+      : "v.status = 'posted'";
+    const accRows: { code: string; debit: string; credit: string }[] =
+      await this.dataSource.query(
+        `SELECT COALESCE(NULLIF(vl.subaccount_code, ''), vl.account_code) AS code,
+                SUM(vl.debit) AS debit,
+                SUM(vl.credit) AS credit
+           FROM voucher_lines vl
+           INNER JOIN vouchers v ON v.id = vl.voucher_id
+          WHERE v.company_id = $1
+            AND ${statusFilter}
+          GROUP BY 1`,
+        [companyId],
+      );
+    const accountingByCode = new Map<string, number>();
+    for (const r of accRows) {
+      const bal = (Number(r.debit) || 0) - (Number(r.credit) || 0);
+      accountingByCode.set(r.code, (accountingByCode.get(r.code) || 0) + bal);
+    }
+    const accountingBalance = (code: string): number => {
+      let total = 0;
+      for (const [accCode, bal] of accountingByCode) {
+        if (accCode === code || accCode.startsWith(`${code}-`)) total += bal;
+      }
+      return Math.round(total * 100) / 100;
+    };
+
+    const NAMES: Record<string, string> = {
+      '183': 'Materias Primas y Materiales',
+      '188': 'Producción Terminada',
+      '189': 'Mercancías para la Venta',
+    };
+
+    return ACCOUNTS.map(({ accountCode, category, label }) => {
+      const inventoryValue =
+        Math.round((inventoryByCategory.get(category) || 0) * 100) / 100;
+      const acc = accountingBalance(accountCode);
+      return {
+        accountCode,
+        accountName: NAMES[accountCode],
+        category: label,
+        inventoryValue,
+        accountingBalance: acc,
+        difference: Math.round((inventoryValue - acc) * 100) / 100,
+      };
+    });
   }
 }

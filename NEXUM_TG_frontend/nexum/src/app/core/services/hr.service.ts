@@ -159,6 +159,14 @@ export interface StaffingRow {
   baseSalary: number;
 }
 
+export interface PayrollBalanceCheckRow {
+  accountCode: string;
+  description: string;
+  payrollBalance: number;
+  accountingBalance: number;
+  difference: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class HrService {
   private http = inject(HttpClient);
@@ -288,5 +296,12 @@ export class HrService {
 
   getStaffingReport() {
     return this.http.get<StaffingRow[]>(`${this.baseUrl}/reports/staffing`);
+  }
+
+  payrollBalanceCheck(includeDrafts = true) {
+    return this.http.get<PayrollBalanceCheckRow[]>(
+      `${this.baseUrl}/reports/payroll-balance-check`,
+      { params: { includeDrafts: String(includeDrafts) } },
+    );
   }
 }

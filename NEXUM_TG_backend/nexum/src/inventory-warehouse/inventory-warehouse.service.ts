@@ -94,6 +94,7 @@ export class InventoryWarehouseService {
       warehouseId: string;
       entity?: string;
       location?: string;
+      category?: string;
     },
     manager?: EntityManager,
   ): Promise<InventoryWarehouse> {
@@ -131,6 +132,7 @@ export class InventoryWarehouseService {
         stock: 0,
         stockLimit: 0,
         isActive: true,
+        category: data.category || 'mercancia',
       });
       inventory = await repo.save(inventory);
     } else {
@@ -301,9 +303,7 @@ export class InventoryWarehouseService {
       manager,
     );
 
-    // El producto puede no existir aún en el almacén destino: se crea con
-    // stock 0 para que la entrada pueda registrarse sobre él.
-    await this.ensureProduct(
+        const destInventory = await this.ensureProduct(
       companyId,
       {
         productCode: source.productCode,
@@ -314,9 +314,18 @@ export class InventoryWarehouseService {
         warehouseId: data.destinationWarehouseId,
         entity: source.entity || undefined,
         location: source.location || undefined,
+        category: source.category,
       },
       manager,
     );
+
+    if (destInventory.category !== source.category) {
+      throw new BadRequestException(
+        `El producto ${data.productCode} tiene categoría '${destInventory.category}' ` +
+        `en el almacén destino y '${source.category}' en el origen; ` +
+        `no puede transferirse entre categorías distintas.`,
+      );
+    }
 
     // Aumentar stock en almacén destino al costo del origen
     const destinationInventory = await this.updateStock(

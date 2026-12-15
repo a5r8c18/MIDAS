@@ -1,0 +1,62 @@
+<div class="p-6 space-y-5">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+            <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Conciliación de Saldos</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Cuentas 492 y 500: saldo del módulo de nómina vs. contabilidad</p>
+    </div>
+    <button (click)="load()" class="inline-flex items-center gap-2 bg-rose-600 text-white px-4 py-2 rounded-lg hover:bg-rose-700 transition-colors text-sm font-medium shadow-sm">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+      Actualizar
+    </button>
+  </div>
+
+    <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm border border-slate-200 dark:border-slate-700 flex items-center gap-6">
+    <label class="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
+      <input type="checkbox" [ngModel]="onlyDifferences()" (ngModelChange)="setOnlyDifferences($event)" class="rounded border-slate-300" />
+      Solo cuentas con diferencia
+    </label>
+    <label class="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
+      <input type="checkbox" [ngModel]="includeDrafts()" (ngModelChange)="setIncludeDrafts($event)" class="rounded border-slate-300" />
+      Incluir borradores
+    </label>
+  </div>
+
+  <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+    @if (isLoading()) {
+      <div class="flex items-center justify-center py-20 text-sm text-slate-500">Cargando comprobación...</div>
+    } @else {
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-900/50">
+            <tr>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Cuenta</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Descripción</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Saldo Nómina</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Saldo Contabilidad</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Diferencia</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            @for (r of filteredRows(); track r.accountCode) {
+              <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                <td class="px-4 py-3 font-mono font-medium text-slate-900 dark:text-white">{{ r.accountCode }}</td>
+                <td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ r.description }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ r.payrollBalance | number:'1.2-2' }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ r.accountingBalance | number:'1.2-2' }}</td>
+                <td class="px-4 py-3 text-right font-semibold"
+                    [class.text-emerald-600]="r.difference === 0"
+                    [class.text-red-600]="r.difference !== 0"
+                    [class.dark:text-emerald-400]="r.difference === 0"
+                    [class.dark:text-red-400]="r.difference !== 0">
+                  {{ r.difference | number:'1.2-2' }}
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="5" class="px-4 py-16 text-center text-sm text-slate-500">Sin cuentas de provisión configuradas</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+</div>

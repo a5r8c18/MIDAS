@@ -241,25 +241,21 @@ export class ProductsService {
         incomingUnit !== product.productUnit &&
         (!product.productUnit || product.productUnit === 'und');
 
-      const targetCategory = this.normalizeCategory(data.category);
-      const shouldUpdateCategory =
-        !!data.category &&
-        targetCategory !== product.category;
-
+      // La categoría NO se actualiza desde los movimientos: es un dato
+      // contable (define la cuenta 183/188/189 del stock). Solo cambia por
+      // edición explícita del producto en el catálogo de productos.
       const needsUpdate =
         product.productName !== data.productName ||
         product.productDescription !== (data.productDescription || null) ||
-        shouldUpdateUnit ||
-        shouldUpdateCategory;
+        shouldUpdateUnit;
 
       if (needsUpdate) {
         await this.update(companyId, product.id, {
           productName: data.productName,
           productDescription: data.productDescription,
           ...(shouldUpdateUnit ? { productUnit: incomingUnit } : {}),
-          ...(shouldUpdateCategory ? { category: targetCategory } : {}),
         });
-      }
+      }      
     }
 
     return product;

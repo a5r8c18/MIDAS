@@ -101,6 +101,19 @@ export class FixedAssetsController {
     return this.fixedAssetsService.getAccumulatedDepreciationReport(companyId, yearNum, monthNum);
   }
 
+  /** Conciliación de saldos de activos fijos (cuentas de activo, 375 y 613). */
+  @Get('reports/balance-check')
+  getBalanceCheckReport(
+    @Req() req: Request,
+    @Query('includeDrafts') includeDrafts?: string,
+  ) {
+    const companyId = getCompanyId(req);
+    return this.fixedAssetsService.getBalanceCheckReport(
+      companyId,
+      includeDrafts !== 'false',
+    );
+  }  
+
   @Get('export/excel')
   async exportExcel(@Req() req: Request, @Res() res: Response) {
     const companyId = getCompanyId(req);

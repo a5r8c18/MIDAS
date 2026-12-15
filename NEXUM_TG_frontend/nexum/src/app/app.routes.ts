@@ -209,6 +209,10 @@ export const routes: Routes = [
         path: 'finance/bank-reconciliation',
         loadComponent: () => import('./modules/finance/bank-reconciliation/bank-reconciliation.component').then(m => m.BankReconciliationComponent)
       },
+      {
+        path: 'finance/reports',
+        loadComponent: () => import('./modules/finance/reports/reports.component').then(m => m.FinanceReportsComponent)
+      },
       // Billing Module
       {
         path: 'billing/invoices',
@@ -223,6 +227,10 @@ export const routes: Routes = [
       {
         path: 'billing/fixed-assets/areas',
         loadComponent: () => import('./modules/fixed-assets/submodules/areas/areas.component').then(m => m.AreasComponent)
+      },
+      {
+        path: 'billing/fixed-assets/reports',
+        loadComponent: () => import('./modules/fixed-assets/submodules/reports/reports.component').then(m => m.FixedAssetsReportsComponent)
       },
       // Accounting Module
       {
@@ -287,6 +295,10 @@ export const routes: Routes = [
         path: 'hr/payroll',
         loadComponent: () => import('./modules/hr/payroll/payroll.component').then(m => m.PayrollComponent)
       },
+          {
+        path: 'hr/reports/balance-check',
+        loadComponent: () => import('./modules/hr/payroll-reports/payroll-reports.component').then(m => m.PayrollReportsComponent)
+     },   
       {
         path: 'hr/contracts',
         loadComponent: () => import('./modules/hr/contracts/contracts.component').then(m => m.ContractsComponent)

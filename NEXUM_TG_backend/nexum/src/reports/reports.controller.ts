@@ -72,4 +72,15 @@ export class ReportsController {
       document,
     });
   }
+
+  @Get('inventory-balance-check')
+  getInventoryBalanceCheck(
+    @Req() req: Request,
+    @Query('includeDrafts') includeDrafts?: string,
+  ) {
+    return this.reportsService.getInventoryBalanceCheck(
+      getCompanyId(req),
+      includeDrafts !== 'false',
+    );
+  }
 }

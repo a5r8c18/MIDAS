@@ -6442,6 +6442,231 @@ private sameIdSet(a: string[], b: string[]): boolean {
     return { pendingAuthorization, missingOpeningReceipt, missingBankAccount };
   }  
 
+    /**
+   * Conciliación de saldos por cuenta contable.
+   * Cada fila muestra el SALDO FINAL de la cuenta en Finanzas (banco,
+   * caja, anticipos pendientes, CxC/CxP pendientes) contra el saldo del
+   * libro mayor (todas las partidas de comprobantes no anulados).
+   */
+  async getBalanceCheckReport(companyId: number, includeDrafts = true) {
+    const [banks, registers, bankTxs, cashMovs, payments, receivables, payables] =
+      await Promise.all([
+        this.bankRepo.find({ where: { companyId } }),
+        this.cashRegisterRepo.find({ where: { companyId } }),
+        this.txRepo.find({ where: { companyId } }),
+        this.cashMovementRepo.find({ where: { companyId } }),
+        this.paymentRepo.find({ where: { companyId, status: 'completed' } }),
+        this.arRepo.find({ where: { companyId } }),
+        this.apRepo.find({ where: { companyId } }),
+      ]);
+
+    const bankById = new Map(banks.map((b) => [b.id, b]));
+    const regById = new Map(registers.map((r) => [r.id, r]));
+    const txByNumber = new Map(bankTxs.map((t) => [t.transactionNumber, t]));
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+
+    const TYPE_ORDER = [
+      'Banco', 'Caja',
+      'Cobro anticipado', 'Pago anticipado',
+      'CxC', 'CxP',
+    ];
+
+    interface AccGroup {
+      type: string;
+      accountCode: string | null;
+      financeBalance: number;
+    }
+    const groups = new Map<string, AccGroup>();
+
+    const add = (
+      type: string,
+      accountCode: string | null | undefined,
+      amount: number,
+    ) => {
+      const code = (accountCode || '').trim() || null;
+      const key = `${type}|${code ?? ''}`;
+      const g = groups.get(key) || { type, accountCode: code, financeBalance: 0 };
+      g.financeBalance = round2(g.financeBalance + amount);
+      groups.set(key, g);
+    };
+
+    // ── Banco: saldo final = suma de comprobantes confirmados ──
+    const BANK_TX_SIGNS: Record<string, number> = {
+      credit: 1, transfer_in: 1, interest: 1,
+      debit: -1, transfer_out: -1, fee: -1, penalty: -1,
+    };
+
+    for (const tx of bankTxs) {
+      if (tx.operationStatus === 'cancelled' || tx.operationStatus === 'draft') continue;
+      const ba = bankById.get(tx.bankAccountId);
+      const rate = ba?.currency === 'USD' ? Number(tx.exchangeRate || 1) : 1;
+      const sign = BANK_TX_SIGNS[tx.transactionType] ?? -1;
+      add('Banco', ba?.accountingAccount, round2(Number(tx.amount) * rate * sign));
+
+      // Pata de anticipo: los conceptos 26/27 también mueven la 430 o la
+      // cuenta de anticipo (146…), que entra en su propio grupo.
+      if (
+        tx.counterpartConceptCode &&
+        ADVANCE_CONCEPTS.has(tx.counterpartConceptCode)
+      ) {
+        const advAccount =
+          tx.counterpartConceptCode === '26' ? '430' : tx.counterpartyAccount;
+        if (advAccount) {
+          const advType =
+            tx.counterpartConceptCode === '26'
+              ? 'Cobro anticipado'
+              : 'Pago anticipado';
+          const advSign = tx.transactionType === 'credit' ? -1 : 1;
+          add(
+            advType,
+            advAccount,
+            round2(Number(tx.amount) * rate * advSign),
+          );
+        }
+      }
+    }
+
+    // ── Caja: saldo final = suma de movimientos no anulados ──
+    for (const cm of cashMovs) {
+      if (cm.status === 'cancelled') continue;
+      const cr = regById.get(cm.cashRegisterId);
+      const rate = cr?.currency === 'USD' ? Number(cm.exchangeRate || 1) : 1;
+      const sign =
+        cm.movementType === 'expense' || cm.movementType === 'closing' ? -1 : 1;
+      add('Caja', cr?.accountingAccount, round2(Number(cm.amount) * rate * sign));
+    }
+
+    // ── Aplicación de anticipos (no mueve banco ni caja) ──
+    for (const p of payments) {
+      if (p.paymentMethod !== 'advance') continue;
+
+      const isReceivable = p.paymentType === 'receivable';
+      const sign = isReceivable ? 1 : -1;
+      const rate = (p.currency || 'CUP') === 'USD' ? Number(p.exchangeRate || 1) : 1;
+      const amount = round2(Number(p.amount) * rate * sign);
+
+      if (isReceivable) {
+        add('Cobro anticipado', '430', amount);
+      } else {
+        const atx = p.referenceNumber
+          ? txByNumber.get(p.referenceNumber)
+          : undefined;
+        add('Pago anticipado', atx?.counterpartyAccount?.trim() || '146', amount);
+      }
+    }
+
+    // ── CxC / CxP: saldo final = balance pendiente de la obligación ──
+    for (const ar of receivables) {
+      if (ar.status === 'cancelled') continue;
+      const parent = ar.thirdPartyType === 'worker' ? '334' : '135';
+      const code = (ar.receivableSubaccount || '').trim() || parent;
+      add('CxC', code, Number(ar.balanceAmount));
+    }
+
+    for (const ap of payables) {
+      if (ap.status === 'cancelled') continue;
+      const code =
+        (ap.counterpartSubaccount || '').trim() ||
+        (ap.accountCode || '').trim() ||
+        '405';
+      const rate = (ap.currency || 'CUP') === 'USD' ? Number(ap.exchangeRate || 1) : 1;
+      add('CxP', code, -round2(Number(ap.balanceAmount) * rate));
+    }
+
+    // ── Saldos contables: TODAS las partidas de la empresa ──
+    const statusFilter = includeDrafts
+      ? "v.status <> 'cancelled'"
+      : "v.status = 'posted'";
+    const voucherLines: { code: string; debit: number; credit: number }[] =
+      await this.dataSource.query(
+        `SELECT COALESCE(NULLIF(vl.subaccount_code, ''), vl.account_code) AS code,
+                vl.debit, vl.credit
+           FROM voucher_lines vl
+           INNER JOIN vouchers v ON v.id = vl.voucher_id
+          WHERE v.company_id = $1
+            AND ${statusFilter}`,
+        [companyId],
+      );
+
+    // Nombres y naturaleza del nomenclador para cada cuenta del reporte.
+    const codes = [
+      ...new Set(
+        [...groups.values()]
+          .map((g) => g.accountCode)
+          .filter((c): c is string => !!c),
+      ),
+    ];
+    const nameByCode = new Map<string, string>();
+    const natureByCode = new Map<string, string>();
+    if (codes.length) {
+      const accounts = await this.dataSource.getRepository(Account).find({
+        where: { companyId, code: In(codes) },
+      });
+      for (const a of accounts) {
+        nameByCode.set(a.code, a.name);
+        natureByCode.set(a.code, a.nature);
+      }
+    }
+
+    // Asigna cada partida al grupo de cuenta MÁS específico que la
+    // reclama: una subcuenta con fila propia no se cuela en la padre.
+    const groupCodes = [
+      ...new Set(
+        [...groups.values()]
+          .map((g) => g.accountCode)
+          .filter((c): c is string => !!c)
+          .sort((a, b) => b.length - a.length),
+      ),
+    ];
+    const accByCode = new Map<string, number>();
+    for (const l of voucherLines) {
+      const code = String(l.code || '');
+      const match = groupCodes.find(
+        (c) => code === c || code.startsWith(`${c}-`),
+      );
+      if (match) {
+        accByCode.set(
+          match,
+          (accByCode.get(match) || 0) +
+            (Number(l.debit) || 0) -
+            (Number(l.credit) || 0),
+        );
+      }
+    }
+
+    const result = [...groups.values()].map((g) => {
+      const accounting = g.accountCode
+        ? round2(accByCode.get(g.accountCode) || 0)
+        : 0;
+      // Signo según la naturaleza: acreedora muestra positivo el saldo
+      // acreedor; deudora el saldo deudor. Negativo solo cuando el saldo
+      // va contra la naturaleza de la cuenta (ej. banco sobregirado).
+      const nature =
+        (g.accountCode && natureByCode.get(g.accountCode)) ||
+        (g.accountCode && natureByCode.get(g.accountCode.split('-')[0])) ||
+        'deudora';
+      const s = nature === 'acreedora' ? -1 : 1;
+      return {
+        id: `${g.type}|${g.accountCode ?? ''}`,
+        type: g.type,
+        accountCode: g.accountCode,
+        accountName: g.accountCode ? nameByCode.get(g.accountCode) ?? null : null,
+        financeBalance: round2(g.financeBalance * s),
+        accountingBalance: round2(accounting * s),
+        difference: round2((g.financeBalance - accounting) * s),
+      };
+    });
+
+    result.sort(
+      (a, b) =>
+        TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) ||
+        (a.accountCode || '').localeCompare(b.accountCode || ''),
+    );
+    return result;
+  }
+
+
   async performCashAudit(companyId: number, id: string, physicalBalance: number) {
     const cr = await this.findOneCashRegister(companyId, id);
     const difference = physicalBalance - Number(cr.currentBalance);

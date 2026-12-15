@@ -98,4 +98,10 @@ export class ReportsService {
       ),
     );
   }
+
+  getInventoryBalanceCheck(includeDrafts = true): Observable<any[]> {
+    return this.http.get<any[]>(`${this.apiUrl}/inventory-balance-check`, {
+      params: { includeDrafts: String(includeDrafts) },
+    });
+  }
 }

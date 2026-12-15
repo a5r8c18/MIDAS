@@ -158,7 +158,8 @@ export class SidebarComponent {
           { icon: 'TrendingDown', label: 'Cuentas por Pagar', route: '/finance/payables' },
           { icon: 'ArrowDownToLine', label: 'Cobros Anticipados', route: '/finance/advance-collections' },
           { icon: 'ArrowUpFromLine', label: 'Pagos Anticipados', route: '/finance/advance-payments' },
-        ] }
+        ] },
+        { icon: 'FileText', label: 'Reportes', route: '/finance/reports' }
       ]
     },
     { 
@@ -173,8 +174,14 @@ export class SidebarComponent {
         { icon: 'UserCheck', label: 'Cargos', route: '/hr/positions' },
         { icon: 'FileText', label: 'Contratos', route: '/hr/contracts', isComingSoon: true },
         { icon: 'Clock', label: 'Asistencia', route: '/hr/attendance', isComingSoon: true },
-        { icon: 'BarChart3', label: 'Reportes', route: '/hr/reports' },
-        { icon: 'Wallet', label: 'Nómina', route: '/hr/payroll' }
+        {
+          icon: 'BarChart3', label: 'Reportes', route: '/hr/reports', hasSubmenu: true, isExpanded: false,
+          submenu: [
+            { icon: 'BarChart3', label: 'Reportes', route: '/hr/reports' },
+            { icon: 'Database', label: 'Conciliación de saldos', route: '/hr/reports/balance-check' },
+          ]
+        },
+        { icon: 'Wallet', label: 'Nómina', route: '/hr/payroll' },  
       ]
     },
     { 
@@ -203,6 +210,7 @@ export class SidebarComponent {
       submenu: [
         { icon: 'Package', label: 'Activos', route: '/billing/fixed-assets' },
         { icon: 'MapPin', label: 'Áreas', route: '/billing/fixed-assets/areas' },
+        { icon: 'FileText', label: 'Reportes', route: '/billing/fixed-assets/reports' },
       ]
     },
     { 

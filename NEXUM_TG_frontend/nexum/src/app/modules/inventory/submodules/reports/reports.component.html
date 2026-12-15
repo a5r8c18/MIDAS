@@ -24,7 +24,7 @@
       </div>
       <div>
         <h2 class="text-xl font-semibold text-slate-800">Reportes</h2>
-        <p class="text-xs text-slate-500">Informes de recepción, entrega y traslados</p>
+        <p class="text-xs text-slate-500">Entradas, entregas y traslados</p>
       </div>
     </div>
   </div>
@@ -40,7 +40,7 @@
               [class.text-blue-600]="activeTab() === 'reception'"
               [class.text-slate-600]="activeTab() !== 'reception'"
               class="flex-1 px-6 py-3 text-sm font-medium transition-colors">
-        Informes de Recepción
+        Entradas
       </button>
       <button type="button"
               (click)="switchTab('delivery')"
@@ -62,10 +62,21 @@
               class="flex-1 px-6 py-3 text-sm font-medium transition-colors">
         SC-2-22 Traslados
       </button>
+      <button type="button"
+              (click)="switchTab('balance')"
+              [class.bg-white]="activeTab() === 'balance'"
+              [class.border-b-2]="activeTab() === 'balance'"
+              [class.border-blue-500]="activeTab() === 'balance'"
+              [class.text-blue-600]="activeTab() === 'balance'"
+              [class.text-slate-600]="activeTab() !== 'balance'"
+              class="flex-1 px-6 py-3 text-sm font-medium transition-colors">
+        Conciliación de Saldos
+      </button>      
     </div>
   </div>
 
   <!-- Filtros -->
+    @if (activeTab() !== 'balance') {
   <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
     <div class="flex flex-wrap gap-3 items-end">
       <div class="flex-1 min-w-[160px] space-y-1">
@@ -102,6 +113,19 @@
       </div>
     </div>
   </div>
+  }
+
+  @if (activeTab() === 'balance') {
+    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-4 mb-6">
+      <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+        <input type="checkbox"
+               [checked]="includeDrafts()"
+               (change)="setIncludeDrafts($any($event.target).checked)"
+               class="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"/>
+        Incluir borradores
+      </label>
+    </div>
+  }  
 
   <!-- Estado cargando -->
   @if (isLoading()) {
@@ -129,8 +153,61 @@
   }
 
   <!-- Tabla -->
-  @if (!isLoading()) {
+  <!-- Conciliación de saldos -->
+  @if (!isLoading() && activeTab() === 'balance') {
     <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
+      <table class="w-full">
+        <thead class="bg-slate-50 border-b border-slate-200">
+          <tr>
+            <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Cuenta</th>
+            <th class="px-5 py-3 text-left text-xs font-medium text-slate-700 uppercase tracking-wider">Descripción</th>
+            <th class="px-5 py-3 text-right text-xs font-medium text-slate-700 uppercase tracking-wider">Valor Inventario</th>
+            <th class="px-5 py-3 text-right text-xs font-medium text-slate-700 uppercase tracking-wider">Saldo Contabilidad</th>
+            <th class="px-5 py-3 text-right text-xs font-medium text-slate-700 uppercase tracking-wider">Diferencia</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200">
+          @for (r of balanceRows(); track r.accountCode) {
+            <tr class="hover:bg-slate-50/50 transition-colors">
+              <td class="px-5 py-4 text-sm font-mono font-medium text-slate-900">{{ r.accountCode }}</td>
+              <td class="px-5 py-4 text-sm text-slate-700">{{ r.accountName }} <span class="text-xs text-slate-400">({{ r.category }})</span></td>
+              <td class="px-5 py-4 text-right text-sm font-semibold text-slate-900">${{ r.inventoryValue | number:'1.2-2' }}</td>
+              <td class="px-5 py-4 text-right text-sm text-slate-700">${{ r.accountingBalance | number:'1.2-2' }}</td>
+              <td class="px-5 py-4 text-right text-sm font-semibold"
+                  [class.text-red-600]="Math.abs(r.difference) > 0.004"
+                  [class.text-emerald-600]="Math.abs(r.difference) <= 0.004">
+                ${{ r.difference | number:'1.2-2' }}
+              </td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="5" class="px-5 py-16 text-center text-sm text-slate-400">
+                {{ isLoading() ? 'Cargando...' : 'Sin datos' }}
+              </td>
+            </tr>
+          }
+        </tbody>
+        @if (balanceRows().length) {
+          <tfoot class="bg-slate-50 border-t border-slate-200">
+            <tr>
+              <td colspan="2" class="px-5 py-3 text-sm font-semibold text-slate-700">Totales</td>
+              <td class="px-5 py-3 text-right text-sm font-semibold text-slate-900">${{ balanceTotal('inventoryValue') | number:'1.2-2' }}</td>
+              <td class="px-5 py-3 text-right text-sm font-semibold text-slate-900">${{ balanceTotal('accountingBalance') | number:'1.2-2' }}</td>
+              <td class="px-5 py-3 text-right text-sm font-semibold"
+                  [class.text-red-600]="Math.abs(balanceTotal('difference')) > 0.004"
+                  [class.text-emerald-600]="Math.abs(balanceTotal('difference')) <= 0.004">
+                ${{ balanceTotal('difference') | number:'1.2-2' }}
+              </td>
+            </tr>
+          </tfoot>
+        }
+      </table>
+    </div>
+  }
+
+  <!-- Tabla de documentos -->
+  @if (!isLoading() && activeTab() !== 'balance') { 
+        <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
       <div class="overflow-x-auto">
         <table class="w-full">
           <thead class="bg-slate-50 border-b border-slate-200">
@@ -164,7 +241,7 @@
                         <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700 whitespace-nowrap">
                           Devolución
                         </span>
-                      }
+                      } 
                     </div>
                   </td>
                   @if (activeTab() === 'reception') {

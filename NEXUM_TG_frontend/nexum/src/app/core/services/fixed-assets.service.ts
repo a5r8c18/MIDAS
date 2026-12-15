@@ -31,6 +31,14 @@ export interface CreateFixedAssetResult {
   accountingWarning?: string | null;
 }
 
+export interface FixedAssetBalanceCheckRow {
+  accountCode: string;
+  description: string;
+  aftBalance: number;
+  accountingBalance: number;
+  difference: number;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -194,6 +202,13 @@ export class FixedAssetsService {
   exportToExcel(): Observable<Blob> {
     return this.http.get(`${this.apiUrl}/export/excel`, { responseType: 'blob' });
   }
+
+   getBalanceCheck(includeDrafts = true): Observable<FixedAssetBalanceCheckRow[]> {
+    return this.http.get<FixedAssetBalanceCheckRow[]>(
+      `${this.apiUrl}/reports/balance-check`,
+      { params: { includeDrafts: String(includeDrafts) } },
+    );
+  } 
 
   exportToPdf(): Observable<Blob> {
     return this.http.get(`${this.apiUrl}/export/pdf`, { responseType: 'blob' });
