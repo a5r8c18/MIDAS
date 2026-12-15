@@ -6,6 +6,7 @@ import { WarehouseReturnsService } from './warehouse-returns.service';
 import { WarehouseReturnsController } from './warehouse-returns.controller';
 import { MovementsModule } from '../movements/movements.module';
 import { WarehousesModule } from '../warehouses/warehouses.module';
+import { InventoryWarehouseModule } from '../inventory-warehouse/inventory-warehouse.module';
 import { CommonModule } from '../common/common.module';
 
 @Module({
@@ -13,6 +14,7 @@ import { CommonModule } from '../common/common.module';
     TypeOrmModule.forFeature([WarehouseReturn, WarehouseReturnItem]),
     MovementsModule,
     WarehousesModule,
+    InventoryWarehouseModule,
     CommonModule,
   ],
   providers: [WarehouseReturnsService],

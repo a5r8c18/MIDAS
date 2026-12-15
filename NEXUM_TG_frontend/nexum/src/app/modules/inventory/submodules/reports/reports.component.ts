@@ -99,26 +99,57 @@ export class ReportsComponent implements OnInit, OnDestroy {
     }
     const tab = this.activeTab();
     const f = this.filters();
-    const serviceCall = tab === 'reception'
-      ? this.offlineFirst.getReceptionReports(f)
-      : tab === 'delivery'
-        // Los vales de entrega incluyen las devoluciones (mismo tipo de documento de salida).
+        const isEntryReturn = (r: any) =>
+      ['customer', 'production', 'adjustment'].includes(r.returnType);
+    const isExitReturn = (r: any) =>
+      !r.returnType || ['supplier', 'damage'].includes(r.returnType);
+    const byDateDesc = (a: any, b: any) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+
+    const serviceCall =
+      tab === 'reception'
         ? forkJoin({
-            delivery: this.offlineFirst.getDeliveryReports(f).pipe(catchError(() => of([]))),
-            returns: this.offlineFirst.getReturnReports(f).pipe(catchError(() => of([]))),
+            reception: this.offlineFirst
+              .getReceptionReports(f)
+              .pipe(catchError(() => of([]))),
+            returns: this.offlineFirst
+              .getReturnReports(f)
+              .pipe(catchError(() => of([]))),
           }).pipe(
-            map(({ delivery, returns }) =>
-              [...delivery, ...returns].sort(
-                (a: any, b: any) =>
-                  new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+            map(({ reception, returns }) =>
+              [...reception, ...(returns as any[]).filter(isEntryReturn)].sort(
+                byDateDesc,
               ),
             ),
           )
-        : this.offlineFirst.getTransferReports({
-            fromDate: f.fromDate,
-            toDate: f.toDate,
-            product: f.product,
-          });
+        : tab === 'delivery'
+          ? forkJoin({
+              delivery: this.offlineFirst
+                .getDeliveryReports(f)
+                .pipe(catchError(() => of([]))),
+              returns: this.offlineFirst
+                .getReturnReports(f)
+                .pipe(catchError(() => of([]))),
+            }).pipe(
+              map(({ delivery, returns }) => {
+                const returnNumbers = (returns as any[])
+                  .map((r) => r.reportNumber)
+                  .filter(Boolean);
+                return [
+                  ...(delivery as any[]).filter(
+                    (d) =>
+                      !(d.code || d.reportNumber || '').startsWith('VD-') ||
+                      !returnNumbers.some((n) => (d.reason || '').includes(n)),
+                  ),
+                  ...(returns as any[]).filter(isExitReturn),
+                ].sort(byDateDesc);
+              }),
+            )
+          : this.offlineFirst.getTransferReports({
+              fromDate: f.fromDate,
+              toDate: f.toDate,
+              product: f.product,
+            });  
 
     serviceCall.subscribe({
       next: (data) => {
@@ -162,9 +193,10 @@ export class ReportsComponent implements OnInit, OnDestroy {
     const search = this.searchTerm().toLowerCase();
     const base = this.reports();
     if (!search) return base;
-    return base.filter(r =>
+      return base.filter(r =>
       (r as any).document?.toLowerCase().includes(search) ||
-      (r as any).supplier?.toLowerCase().includes(search) ||
+      (r as any).documentType?.toLowerCase().includes(search) ||
+      (r as any).supplier?.toLowerCase().includes(search) ||  
       (r as any).details?.products?.some((p: any) =>
         p.description?.toLowerCase().includes(search) ||
         p.code?.toLowerCase().includes(search)
@@ -361,7 +393,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
       type = 'Traslado';
       header = [`SC-2-22 Comprobante de Traslado`, `Almacén Origen: ${report.sourceWarehouse || '-'}`, `Almacén Destino: ${report.destinationWarehouse || '-'}`, `Motivo: ${report.reason || '-'}`, ''];
     } else {
-      type = this.isReception(report) ? 'Recepción' : this.isReturn(report) ? 'Devolución' : 'Entrega';
+      type = (report as any).documentType || (this.isReception(report) ? 'Recepción' : this.isReturn(report) ? 'Devolución' : 'Entrega');
       header = [`Informe de ${type}`, `Documento: ${(report as any).document || '-'}`, `Entidad: ${(report as any).entity || '-'}`, `Almacén: ${(report as any).warehouse || '-'}`, ''];
     }
     const colHeaders = ['Código', 'Descripción', 'Unidad', 'Cantidad', 'P. Unitario', 'Importe'];
@@ -701,7 +733,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
           .copies { margin-top: 20px; font-size: 9px; color: #666; }
         </style>
       </head><body>
-        <h1>SC-2-08 VALE DE ENTREGA O DEVOLUCIÓN</h1>
+              <h1>SC-2-08 ${(report as any).documentType || 'VALE DE ENTREGA O DEVOLUCIÓN'}</h1>
         <h2>Modelo Oficial Cubano</h2>
 
         <!-- Encabezado -->

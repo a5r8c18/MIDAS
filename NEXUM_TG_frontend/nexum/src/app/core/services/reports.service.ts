@@ -82,6 +82,13 @@ export class ReportsService {
           warehouse: r.sourceWarehouseName || r.sourceWarehouseId || '-',
           reason: r.returnReason || r.notes || '-',
           category: r.category || null,
+                  returnType: r.returnType || null,
+          documentType:
+            r.returnType === 'customer'
+              ? 'Devolución de ventas'
+              : r.returnType === 'supplier' || r.returnType === 'damage'
+                ? 'Devolución de compra'
+                : 'Devolución',  
           details: {
             products: (r.items || []).map((it: any) => ({
               code: it.productCode,

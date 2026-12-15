@@ -7,6 +7,7 @@ import { Movement } from '../entities/movement.entity';
 import { MovementItem } from '../entities/movement-item.entity';
 import { Purchase } from '../entities/purchase.entity';
 import { Warehouse } from '../entities/warehouse.entity';
+import { getMovementType } from '../movements/movement-types.catalog';
 import { DataSource, Repository } from 'typeorm';
 
 @Injectable()
@@ -65,6 +66,45 @@ export class ReportsService {
       ? `${base} (${sourceName} \u2192 ${destinationName})`
       : base;
   }
+
+  /**
+   * Etiqueta del tipo de comprobante según el código de movimiento
+   * (catálogo oficial). `fallback` se usa cuando el código no tiene
+   * un tipo de documento propio (p.ej. ventas → vale de entrega).
+   */
+  private documentTypeForMovement(
+    code: string | null | undefined,
+    fallback = 'Documento',
+  ): string {
+    switch (code) {
+      case '101': case '201': case '301':
+        return 'Carga inicial';
+      case '106': case '107': case '206': case '207': case '306': case '307':
+        return 'Devolución de ventas';
+      case '113': case '213': case '313': case '311':
+      case '105': case '205': case '305':
+        return 'Ajuste de aumento';
+      case '1107': case '2107': case '3107':
+        return 'Devolución de compra';
+      case '1110': case '2110': case '3110':
+      case '1104': case '2104': case '3104': case '3109':
+        return 'Ajuste de disminución';
+      case '102': case '202': case '402':
+        return 'Compra';
+      case '112':
+        return 'Donación';
+      case '108': case '208': case '308':
+        return 'Entrada centro de costo';
+      case '210': case '310':
+        return 'Producción terminada';
+      case '103': case '203':
+        return 'Transferencia recibida';
+      case '1102': case '2102': case '3102':
+        return 'Transferencia enviada';
+      default:
+        return getMovementType(code || '')?.description || fallback;
+    }
+  }  
 
   async getReceptionReports(
     companyId: number,
@@ -125,8 +165,77 @@ export class ReportsService {
         status: r.status,
         date: createdAtStr.split('T')[0],
         created_at: createdAtStr,
+        documentType: 'IR',
       };
     });
+
+       // ── Entradas que no son recepciones de compra ──
+    // Carga inicial, ajustes, devoluciones de venta por anulación, etc.
+    // Los movimientos de compra (purchase_id) ya tienen su IR arriba.
+    const entryMovements = await this.movementRepo
+      .createQueryBuilder('m')
+      .where('m.company_id = :companyId', { companyId })
+      .andWhere('m.movement_type = :type', { type: 'entry' })
+      .andWhere('m.purchase_id IS NULL')
+      .andWhere('m.movement_code IS NOT NULL')
+      .andWhere('m.movement_code NOT IN (:...skipCodes)', {
+        skipCodes: ['103', '203'], // recibos de traslado: tienen su pestaña propia
+      })
+      .orderBy('m.created_at', 'DESC')
+      .getMany();
+
+    const movIds = entryMovements.map((m) => m.id);
+    const movItems = movIds.length
+      ? await this.movementItemRepo
+          .createQueryBuilder('mi')
+          .where('mi.movement_id IN (:...ids)', { ids: movIds })
+          .getMany()
+      : [];
+    const itemsByMov = new Map<string, MovementItem[]>();
+    for (const it of movItems) {
+      const list = itemsByMov.get(it.movementId) || [];
+      list.push(it);
+      itemsByMov.set(it.movementId, list);
+    }
+    const warehouseNames = await this.getWarehouseNameMap(companyId);
+
+    const movementRows = entryMovements.map((m) => {
+      const products = (itemsByMov.get(m.id) || []).map((i) => ({
+        code: i.productCode,
+        description: i.productName,
+        unit: i.productUnit || '-',
+        quantity: Number(i.quantity),
+        unitPrice: Number(i.unitPrice),
+        amount: Number(i.totalAmount),
+      }));
+      const dateStr =
+        m.createdAt instanceof Date
+          ? m.createdAt.toISOString()
+          : String(m.createdAt);
+      return {
+        id: m.id,
+        document: m.movementCode || m.id.substring(0, 8),
+        documentType: this.documentTypeForMovement(m.movementCode),
+        movementCode: m.movementCode,
+        entity: m.entityName || m.reason || '-',
+        warehouse: m.destinationWarehouse
+          ? warehouseNames.get(m.destinationWarehouse) || m.destinationWarehouse
+          : '-',
+        supplier: m.entityName || '-',
+        reason: m.reason || m.movementDescription || null,
+        details: {
+          products,
+          totalAmount: products.length
+            ? products.reduce((s, p) => s + p.amount, 0)
+            : Number(m.totalAmount) || 0,
+        },
+        date: dateStr.split('T')[0],
+        created_at: dateStr,
+        source: 'movement',
+      };
+    });
+
+    result = [...result, ...movementRows] as any; 
 
     if (filters?.product) {
       const s = filters.product.toLowerCase();
@@ -159,6 +268,11 @@ export class ReportsService {
     if (filters?.toDate) {
       result = result.filter((r: any) => r.date <= filters.toDate!);
     }
+
+      result.sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );  
 
     return result;
   }
@@ -200,6 +314,12 @@ export class ReportsService {
         date: dateStr.split('T')[0],
         created_at: createdAtStr,
         createdByName: r.createdByName,
+        movementCode: r.movementCode || null,
+        documentType: r.movementCode
+          ? this.documentTypeForMovement(r.movementCode, 'Vale de entrega')
+          : (r.reportNumber || '').startsWith('VD-')
+            ? 'Devolución'
+            : 'Vale de entrega',
       };
     });
 

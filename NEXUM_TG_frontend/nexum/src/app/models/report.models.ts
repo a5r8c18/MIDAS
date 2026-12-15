@@ -44,6 +44,8 @@ export interface ReceptionReport {
   };
   created_at: string;
   updated_at?: string;
+  documentType?: string;
+  movementCode?: string | null;
 }
 
 export interface DeliveryReport {
@@ -65,6 +67,8 @@ export interface DeliveryReport {
   };
   created_at: string;
   updated_at?: string;
+  documentType?: string;
+  movementCode?: string | null;
 }
 
 export interface TransferReport {
@@ -114,6 +118,9 @@ export interface ReturnReport {
     totalAmount: number;
   };
   created_at: string;
+  documentType?: string;
+  movementCode?: string | null;
+  returnType?: string | null;
 }
 
 export interface TransferReportFilters {

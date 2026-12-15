@@ -10,6 +10,7 @@ import { WarehouseReturn } from '../entities/warehouse-return.entity';
 import { WarehouseReturnItem } from '../entities/warehouse-return-item.entity';
 import { DocumentSequenceService } from '../common/sequence/document-sequence.service';
 import { MovementsService } from '../movements/movements.service';
+import { InventoryWarehouseService } from '../inventory-warehouse/inventory-warehouse.service';
 import { WarehousesService } from '../warehouses/warehouses.service';
 
 @Injectable()
@@ -24,6 +25,7 @@ export class WarehouseReturnsService {
     private readonly sequenceService: DocumentSequenceService,
     private readonly movementsService: MovementsService,
     private readonly warehousesService: WarehousesService,
+    private readonly inventoryWarehouseService: InventoryWarehouseService,
   ) {}
 
   async findAll(companyId: number, filters?: {
@@ -174,14 +176,28 @@ export class WarehouseReturnsService {
     if (returnDoc.status !== 'draft') {
       throw new BadRequestException('Solo devoluciones en borrador pueden procesarse');
     }
+    const invMap = await this.inventoryWarehouseService.findByCodes(
+      companyId,
+      returnDoc.items.map((i) => i.productCode),
+    );
 
     for (const item of returnDoc.items) {
-      const movementCode = this.resolveReturnCode(returnDoc.returnType, item.conditionStatus);
+      const stockRows = invMap.get(item.productCode) || [];
+      const stockRow =
+        stockRows.find((r) => r.warehouseId === returnDoc.sourceWarehouseId) ||
+        stockRows[0];
+      const category = (stockRow?.category ||
+        'mercancia') as 'insumo' | 'mercancia' | 'produccion';
+      const movementCode = this.resolveReturnCode(
+        returnDoc.returnType,
+        item.conditionStatus,
+        category,
+      );
       await this.movementsService.createReturn(
         companyId,
         {
           movementCode,
-          category: 'mercancia',
+          category,
           reason: `${returnDoc.returnReason} - ${returnDoc.returnNumber}`,
           warehouseId: returnDoc.sourceWarehouseId,
           entity: returnDoc.supplierName || returnDoc.returnedBy,
@@ -193,25 +209,42 @@ export class WarehouseReturnsService {
         userName || 'Sistema',
       );
     }
-
-    returnDoc.status = 'processed';
-    returnDoc.authorizedBy = userName || 'Sistema';
-    returnDoc.authorizedAt = new Date();
-    await this.returnRepo.save(returnDoc);
-
-    return this.findOne(companyId, returnDoc.id);
+       
   }
 
+  
+
+    /**
+   * Código de movimiento según el tipo de devolución y la categoría real
+   * del producto en el almacén. Las devoluciones al proveedor salen del
+   * inventario (1107/2107/3107); las de clientes y ajustes entran.
+   */
   private resolveReturnCode(
     returnType: string,
     condition: string,
+    category: 'insumo' | 'mercancia' | 'produccion',
   ): string {
-    if (returnType === 'supplier') return '107'; // Devolución de compra a entidades
-    if (returnType === 'production') return '308'; // Entrada de centro de costo
-    if (returnType === 'damage' || condition === 'damaged' || condition === 'expired' || condition === 'defective') {
-      return '2107'; // Devolución de compra a entidades mercancía
+    const cat = category || 'mercancia';
+    const damaged =
+      returnType === 'damage' ||
+      condition === 'damaged' ||
+      condition === 'expired' ||
+      condition === 'defective';
+
+    // Salida: devolución de compra al proveedor (o mercancía dañada)
+    if (returnType === 'supplier' || damaged) {
+      return cat === 'insumo' ? '1107' : cat === 'produccion' ? '3107' : '2107';
     }
-    return '107';
+    // Entrada: devolución de venta a entidades (cliente)
+    if (returnType === 'customer') {
+      return cat === 'insumo' ? '107' : cat === 'produccion' ? '307' : '207';
+    }
+    // Entrada: devolución a centro de costo / producción
+    if (returnType === 'production') {
+      return cat === 'insumo' ? '108' : cat === 'produccion' ? '308' : '208';
+    }
+    // Entrada: ajuste de inventario (aumento)
+    return cat === 'insumo' ? '113' : cat === 'produccion' ? '313' : '213';
   }
 
   async cancel(companyId: number, id: string) {

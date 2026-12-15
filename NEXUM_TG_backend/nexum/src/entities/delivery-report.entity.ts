@@ -60,9 +60,6 @@ export class DeliveryReport {
   @Column({ name: 'total_amount', type: 'decimal', precision: 12, scale: 2, nullable: true })
   totalAmount: number | null;
 
-  @Column({ name: 'report_type', type: 'varchar', length: 50, nullable: true })
-  reportType: string | null;
-
   @Column({ type: 'text', nullable: true })
   observations: string | null;
 
@@ -82,6 +79,13 @@ export class DeliveryReport {
 
   @Column({ name: 'employee_name', type: 'varchar', length: 255, nullable: true })
   employeeName: string | null;
+
+   @Column({ name: 'report_type', type: 'varchar', length: 50, nullable: true })
+  reportType: string | null;
+
+  /** Código de movimiento (catálogo) que originó el documento, p.ej. '2107'. */
+  @Column({ name: 'movement_code', type: 'varchar', length: 10, nullable: true })
+  movementCode: string | null; 
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
