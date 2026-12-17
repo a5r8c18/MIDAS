@@ -17,7 +17,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
 import { UserRole } from '../entities/user.entity';
 import { getCompanyId } from '../common/get-company-id';
-import { CreateFixedAssetDto, UpdateFixedAssetDto, ProcessDepreciationDto, DisposeAssetDto, RevalueAssetDto, TransferAssetDto, CreateUpdateAreaDto, ResolveInvestigationDto, AddImprovementDto } from './dto/fixed-asset.dto';
+import { CreateFixedAssetDto, UpdateFixedAssetDto,CreateAssetDocumentDto, ProcessDepreciationDto, DisposeAssetDto, RevalueAssetDto, TransferAssetDto, CreateUpdateAreaDto, ResolveInvestigationDto, AddImprovementDto } from './dto/fixed-asset.dto';
 import * as ExcelJS from 'exceljs';
 import { PDFDocument, rgb } from 'pdf-lib';
 
@@ -255,6 +255,47 @@ export class FixedAssetsController {
       `attachment; filename=activos-fijos-${new Date().toISOString().split('T')[0]}.pdf`,
     );
     res.send(Buffer.from(pdfBytes));
+  }
+
+  @Get('documents')
+  getDocuments(@Req() req: Request, @Query('status') status?: string) {
+    const companyId = getCompanyId(req);
+    return this.fixedAssetsService.findDocuments(companyId, status);
+  }
+
+  @Post('documents')
+  createDocument(@Req() req: Request, @Body() body: CreateAssetDocumentDto) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name || 'System';
+    return this.fixedAssetsService.createDocument(companyId, body, userName);
+  }
+
+  @Get('documents/:docId')
+  getDocument(@Req() req: Request, @Param('docId') docId: string) {
+    const companyId = getCompanyId(req);
+    return this.fixedAssetsService.findDocument(companyId, parseInt(docId));
+  }
+
+  @Put('documents/:docId')
+  updateDocument(
+    @Req() req: Request,
+    @Param('docId') docId: string,
+    @Body() body: CreateAssetDocumentDto,
+  ) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name || 'System';
+    return this.fixedAssetsService.updateDocument(companyId, parseInt(docId), body, userName);
+  }
+
+  @Post('documents/:docId/annul')
+  annulDocument(
+    @Req() req: Request,
+    @Param('docId') docId: string,
+    @Body() body: { reason?: string },
+  ) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name || 'System';
+    return this.fixedAssetsService.annulDocument(companyId, parseInt(docId), body?.reason, userName);
   }
 
   @Get(':id')

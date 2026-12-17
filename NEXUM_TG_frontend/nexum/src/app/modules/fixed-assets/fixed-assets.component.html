@@ -40,6 +40,11 @@
         Procesar Depreciación
       </button>
 
+      <button (click)="openDocumentsModal()"
+        class="px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200">
+  Documentos
+</button> 
+
       <!-- Altas -->
       <div class="relative">
         <button (click)="toggleMenu('altas')"
@@ -47,7 +52,7 @@
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
           </svg>
-          Altas
+          Altas 
           <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
           </svg>
@@ -55,7 +60,7 @@
         @if (openMenu() === 'altas') {
           <div class="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-40">
             @for (concept of acquisitionConcepts; track concept.value) {
-              <button (click)="openCreate(concept.value)"
+              <button (click)="openDocumentForm(concept.value)"
                       class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-blue-50 transition-colors">
                 {{ concept.label }}
               </button>
@@ -1077,4 +1082,67 @@
                 placeholder="Acta o dictamen de la investigación..."></textarea>
     </div>
   </form>
+</app-modal> 
+  <!-- Modal Documentos de AFT -->
+<app-modal
+  [isOpen]="showDocumentsModal()"
+  title="Documentos de Activos Fijos"
+  iconEmoji="📄"
+  iconBgClass="bg-blue-50"
+  maxWidthClass="max-w-5xl"
+  (closeEvent)="showDocumentsModal.set(false)">
+  <div class="space-y-4 max-h-[70vh] overflow-y-auto">
+    @if (documents().length === 0) {
+      <p class="text-sm text-slate-500 text-center py-6">No hay documentos de activos fijos registrados.</p>
+    } @else {
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 border-b border-slate-200">
+          <tr>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">N° Documento</th>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Concepto</th>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Proveedor</th>
+            <th class="text-left px-3 py-2 font-semibold text-slate-600">Ref.</th>
+            <th class="text-right px-3 py-2 font-semibold text-slate-600">Total</th>
+            <th class="text-center px-3 py-2 font-semibold text-slate-600">Estado</th>
+            <th class="text-center px-3 py-2 font-semibold text-slate-600">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          @for (doc of documents(); track doc.id) {
+            <tr [class.opacity-50]="doc.status === 'annulled'">
+              <td class="px-3 py-2 font-mono font-semibold">{{ doc.documentNumber }}</td>
+              <td class="px-3 py-2">{{ getAcquisitionConceptLabel($any(doc.acquisitionType)) }}</td>
+              <td class="px-3 py-2">{{ doc.supplierName || '—' }}</td>
+              <td class="px-3 py-2">{{ doc.documentRef || '—' }}</td>
+              <td class="px-3 py-2 text-right">{{ doc.totalAmount | number:'1.2-2' }} {{ doc.currency }}</td>
+              <td class="px-3 py-2 text-center">
+                <span class="px-2 py-0.5 text-xs rounded-full"
+                      [class.bg-green-100]="doc.status === 'active'"
+                      [class.text-green-700]="doc.status === 'active'"
+                      [class.bg-red-100]="doc.status === 'annulled'"
+                      [class.text-red-700]="doc.status === 'annulled'">
+                  {{ doc.status === 'active' ? 'Activo' : 'Anulado' }}
+                </span>
+              </td>
+              <td class="px-3 py-2 text-center">
+                @if (doc.status === 'active') {
+                  <button (click)="editDocument(doc)" class="text-blue-600 hover:text-blue-800 text-xs font-medium mr-2">Editar</button>
+                  <button (click)="annulDocument(doc)" class="text-red-600 hover:text-red-800 text-xs font-medium">Anular</button>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  </div>
 </app-modal>
+
+<!-- Formulario Documento de AFT -->
+<app-asset-document-form
+  [isOpen]="showDocumentForm()"
+  [concept]="documentFormConcept()"
+  [documentId]="editingDocumentId()"
+  (closeEvent)="showDocumentForm.set(false)"
+  (savedEvent)="onDocumentSaved()">
+</app-asset-document-form>

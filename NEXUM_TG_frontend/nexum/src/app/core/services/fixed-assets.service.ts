@@ -39,6 +39,54 @@ export interface FixedAssetBalanceCheckRow {
   difference: number;
 }
 
+export interface AssetDocumentItem {
+  assetCode: string;
+  name: string;
+  description?: string;
+  groupNumber: number;
+  subgroup: string;
+  subgroupDetail?: string;
+  acquisitionValue: number;
+  acquisitionDate: string;
+  openingDate?: string;
+  openingAccumulatedDepreciation?: number;
+  location?: string;
+  areaId?: number;
+  employeeId?: string;
+  costCenterId?: string;
+  responsiblePerson?: string;
+  assetAccountCode?: string;
+}
+
+export interface AssetDocument {
+  id: number;
+  documentNumber: string;
+  acquisitionType: string;
+  supplierId: string | null;
+  supplierName: string | null;
+  documentRef: string | null;
+  comment: string | null;
+  currency: string;
+  exchangeRate: number;
+  totalAmount: number;
+  totalAmountCup: number;
+  counterpartAccountCode: string | null;
+  status: 'active' | 'annulled';
+  createdAt: string;
+  createdBy?: string;
+}
+
+export interface CreateAssetDocumentPayload {
+  acquisitionType: 'compra' | 'donacion' | 'sobrante' | 'carga_inicial';
+  supplierId?: string;
+  documentRef?: string;
+  comment?: string;
+  currency?: 'CUP' | 'USD';
+  exchangeRate?: number;
+  counterpartAccountCode?: string;
+  items: AssetDocumentItem[];
+}  
+
 @Injectable({
   providedIn: 'root'
 })
@@ -217,6 +265,33 @@ export class FixedAssetsService {
   getStatistics(): Observable<any> {
     return this.http.get(`${this.apiUrl}/statistics`);
   }
+
+  getAssetDocuments(status?: string): Observable<{ documents: AssetDocument[] }> {
+    const params = status ? { params: { status } } : {};
+    return this.http.get<{ documents: AssetDocument[] }>(`${this.apiUrl}/documents`, params);
+  }
+
+  getAssetDocument(id: number): Observable<{ document: AssetDocument; assets: FixedAsset[] }> {
+    return this.http.get<{ document: AssetDocument; assets: FixedAsset[] }>(`${this.apiUrl}/documents/${id}`);
+  }
+
+  createAssetDocument(payload: CreateAssetDocumentPayload): Observable<any> {
+    return this.http.post(`${this.apiUrl}/documents`, payload).pipe(
+      tap(() => this.cachedAssets = null)
+    );
+  }
+
+  updateAssetDocument(id: number, payload: CreateAssetDocumentPayload): Observable<any> {
+    return this.http.put(`${this.apiUrl}/documents/${id}`, payload).pipe(
+      tap(() => this.cachedAssets = null)
+    );
+  }
+
+  annulAssetDocument(id: number, reason?: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/documents/${id}/annul`, { reason }).pipe(
+      tap(() => this.cachedAssets = null)
+    );
+  }  
 }
 
 export type { FixedAsset, FixedAssetArea, CreateFixedAssetDto, UpdateFixedAssetDto, DepreciationGroup, FixedAssetFilters, DisposeAssetDto, RevalueAssetDto, AcquisitionConcept, DisposalConcept, PendingInvestigation, ResolveInvestigationDto, AddImprovementDto, TransferAssetDto };

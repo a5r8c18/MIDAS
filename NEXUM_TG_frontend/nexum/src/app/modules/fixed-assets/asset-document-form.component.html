@@ -1,0 +1,281 @@
+<app-modal
+  [isOpen]="isOpen"
+  [title]="isEditMode() ? 'Editar Documento AFT ' + editingDocumentNumber() : getConceptLabel()"
+  confirmText="Guardar documento"
+  iconEmoji="📄"
+  iconBgClass="bg-emerald-50"
+  confirmButtonClass="bg-emerald-600 hover:bg-emerald-700"
+  maxWidthClass="max-w-4xl"
+  (closeEvent)="close()"
+  (confirmEvent)="submit()">
+
+  <form [formGroup]="docForm" class="space-y-5">
+    <!-- ═══ ENCABEZADO ═══ -->
+    <div class="border border-slate-200 rounded-xl p-4 space-y-4">
+      <h4 class="text-sm font-semibold text-slate-700">Datos del documento</h4>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Concepto *</label>
+          <select formControlName="acquisitionType"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            @for (c of acquisitionConcepts; track c.value) {
+              <option [value]="c.value">{{ c.label }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Entidad (proveedor)</label>
+          <div class="relative">
+            <input formControlName="supplierSearch" (input)="onSupplierSearch($any($event.target).value)"
+                   (blur)="hideSupplierDropdown()"
+                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                   placeholder="Buscar proveedor...">
+            @if (showSupplierDropdown && filteredSuppliers.length) {
+              <div class="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-auto">
+                @for (s of filteredSuppliers; track s.id) {
+                  <button type="button" (click)="selectSupplier(s)"
+                          class="w-full text-left px-3 py-2 text-sm hover:bg-emerald-50">
+                    {{ s.tradeName || s.businessName }}
+                  </button>
+                }
+              </div>
+            }
+          </div>
+          <button type="button" (click)="createSupplierInline()"
+                  class="text-xs text-emerald-600 hover:underline mt-1">+ Crear proveedor nuevo</button>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Nº documento del proveedor</label>
+          <input formControlName="documentRef"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                 placeholder="Factura, nota...">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Moneda</label>
+          <select formControlName="currency"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            <option value="CUP">CUP</option>
+            <option value="USD">USD</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">
+            Tasa de cambio @if (docForm.value.currency === 'USD') { (USD→CUP, seg. III) }
+          </label>
+          <input formControlName="exchangeRate" type="number" step="0.0001" min="0.0001"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                 [class.bg-slate-50]="docForm.value.currency !== 'USD'">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta de contrapartida</label>
+          <app-code-combobox
+            [items]="movementAccounts()"
+            [control]="$any(docForm.get('counterpartAccountCode'))"
+            placeholder="Vacío = según concepto"></app-code-combobox>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta de contrapartida</label>
+          <app-code-combobox
+            [items]="subaccountsFor(docForm.get('counterpartAccountCode')?.value)"
+            [control]="$any(docForm.get('counterpartSubaccountCode'))"
+            [disabled]="!docForm.get('counterpartAccountCode')?.value"
+            placeholder="Buscar subcuenta..."></app-code-combobox>
+        </div>
+
+        <div class="sm:col-span-3">
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Comentario</label>
+          <textarea formControlName="comment" rows="2"
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    placeholder="Descripción general del documento..."></textarea>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between text-sm">
+        <span class="text-slate-500">Total del documento:</span>
+        <span class="font-semibold text-slate-800">
+          {{ documentTotal() | number:'1.2-2' }} {{ docForm.value.currency }}
+          @if (docForm.value.currency !== 'CUP') {
+            <span class="text-slate-500"> ≈ {{ documentTotalCup() | number:'1.2-2' }} CUP</span>
+          }
+        </span>
+      </div>
+    </div>
+
+    <!-- ═══ DETALLE: ACTIVOS ═══ -->
+    <div class="border border-slate-200 rounded-xl p-4 space-y-4">
+      <div class="flex items-center justify-between">
+        <h4 class="text-sm font-semibold text-slate-700">Activos del documento ({{ items.length }})</h4>
+        <button type="button" (click)="addItem()"
+                class="px-3 py-1.5 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700">
+          + Agregar AFT
+        </button>
+      </div>
+
+      @for (item of items.controls; track $index) {
+        <div [formGroup]="$any(item)" class="border border-slate-200 rounded-lg p-4 bg-slate-50/50 relative">
+          <button type="button" (click)="removeItem($index)" [disabled]="items.length === 1"
+                  class="absolute top-3 right-3 text-slate-400 hover:text-red-500 disabled:opacity-30 text-lg leading-none"
+                  title="Quitar activo">×</button>
+
+          <p class="text-xs font-semibold text-slate-500 mb-3">Activo #{{ $index + 1 }}</p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Código *</label>
+              <input formControlName="assetCode"
+                     class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre *</label>
+              <input formControlName="name"
+                     class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Grupo *</label>
+              <select formControlName="groupNumber"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option [ngValue]="null">Seleccionar...</option>
+                @for (g of catalog(); track g.group_number) {
+                  <option [ngValue]="g.group_number">Grupo {{ g.group_number }} — {{ g.group_name }}</option>
+                }
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Subgrupo *</label>
+              <select formControlName="subgroup"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option value="">{{ itemSelectedGroup($any(item)) ? 'Seleccionar...' : 'Primero el grupo' }}</option>
+                @for (sg of itemSubgroups($any(item)); track $index) {
+                  <option [value]="sg.name">{{ sg.name }} ({{ sg.rate }}%)</option>
+                }
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Valor *</label>
+              <input formControlName="acquisitionValue" type="number" min="0.01" step="0.01"
+                     class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha adquisición *</label>
+              <input formControlName="acquisitionDate" type="date"
+                     class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+
+            @if (docForm.value.acquisitionType === 'carga_inicial') {
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha carga inicial</label>
+                <input formControlName="openingDate" type="date"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Dep. acumulada</label>
+                <input formControlName="openingAccumulatedDepreciation" type="number" min="0" step="0.01"
+                       class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              </div>
+            }
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Área</label>
+              <select formControlName="areaId"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option [ngValue]="null">Seleccionar...</option>
+                @for (a of areas(); track a.id) {
+                  <option [ngValue]="a.id">{{ a.name }}</option>
+                }
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Centro de costo</label>
+              <select formControlName="costCenterId"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option value="">Seleccionar...</option>
+                @for (cc of costCenters(); track cc.id) {
+                  <option [value]="cc.id">{{ cc.code }} — {{ cc.name }}</option>
+                }
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Cuenta del activo *</label>
+              <app-code-combobox
+                [items]="assetAccounts()"
+                [control]="$any(item.get('assetAccountCode'))"
+                placeholder="Buscar cuenta 24x..."></app-code-combobox>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Subcuenta del activo</label>
+              <app-code-combobox
+                [items]="itemSubaccountsFor($any(item), item.get('assetAccountCode')?.value)"
+                [control]="$any(item.get('assetSubaccountCode'))"
+                [disabled]="!item.get('assetAccountCode')?.value"
+                placeholder="Buscar subcuenta..."></app-code-combobox>
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  </form>
+</app-modal>
+
+<!-- Modal alta rápida de proveedor -->
+<app-modal
+  [isOpen]="isSupplierModalOpen"
+  title="Nuevo Proveedor"
+  confirmText="Crear"
+  iconEmoji="🏪"
+  iconBgClass="bg-emerald-50"
+  maxWidthClass="max-w-lg"
+  [confirmDisabled]="isSavingSupplier"
+  (closeEvent)="isSupplierModalOpen = false"
+  (confirmEvent)="saveSupplierInline()">
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre comercial *</label>
+      <input [(ngModel)]="newSupplierForm.businessName" name="nsBusinessName"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre comercial (trade)</label>
+      <input [(ngModel)]="newSupplierForm.tradeName" name="nsTradeName"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">NIT</label>
+      <input [(ngModel)]="newSupplierForm.nit" name="nsNit"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">IRCC</label>
+      <input [(ngModel)]="newSupplierForm.ircc" name="nsIrcc"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Teléfono</label>
+      <input [(ngModel)]="newSupplierForm.contactPhone" name="nsPhone"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Email</label>
+      <input [(ngModel)]="newSupplierForm.contactEmail" name="nsEmail"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+    <div class="sm:col-span-2">
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Dirección</label>
+      <input [(ngModel)]="newSupplierForm.address" name="nsAddress"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+    </div>
+  </div>
+</app-modal>

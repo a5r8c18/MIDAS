@@ -10,8 +10,11 @@ import {
   Max,
   IsInt,
   IsBoolean,
+  ValidateNested,
+  IsArray,
 } from 'class-validator';
 import { IsNotFutureDate } from './fixed-asset-validator';
+import { Type } from 'class-transformer';
 
 export class CreateFixedAssetDto {
   @IsString({ message: 'El código del activo debe ser texto' })
@@ -298,4 +301,111 @@ export class CreateUpdateAreaDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export class AssetDocumentItemDto {
+  @IsString()
+  @IsNotEmpty()
+  assetCode: string;
+
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsInt()
+  @IsPositive()
+  groupNumber: number;
+
+  @IsString()
+  @IsNotEmpty()
+  subgroup: string;
+
+  @IsOptional()
+  @IsString()
+  subgroupDetail?: string;
+
+  @IsNumber()
+  @IsPositive()
+  @Max(999999999.99)
+  acquisitionValue: number;
+
+  @IsDateString()
+  @IsNotFutureDate()
+  acquisitionDate: string;
+
+  @IsOptional()
+  @IsDateString()
+  @IsNotFutureDate()
+  openingDate?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  openingAccumulatedDepreciation?: number;
+
+  @IsOptional()
+  @IsString()
+  location?: string;
+
+  @IsOptional()
+  @IsInt()
+  areaId?: number;
+
+  @IsOptional()
+  @IsString()
+  employeeId?: string;
+
+  @IsOptional()
+  @IsString()
+  costCenterId?: string;
+
+  @IsOptional()
+  @IsString()
+  responsiblePerson?: string;
+
+  @IsOptional()
+  @IsString()
+  assetAccountCode?: string;
+}
+
+export class CreateAssetDocumentDto {
+  @IsIn(['compra', 'donacion', 'sobrante', 'carga_inicial'], {
+    message: 'Concepto de alta inválido',
+  })
+  acquisitionType: 'compra' | 'donacion' | 'sobrante' | 'carga_inicial';
+
+  @IsOptional()
+  @IsString()
+  supplierId?: string;
+
+  @IsOptional()
+  @IsString()
+  documentRef?: string;
+
+  @IsOptional()
+  @IsString()
+  comment?: string;
+
+  @IsOptional()
+  @IsIn(['CUP', 'USD'], { message: 'Moneda inválida: CUP o USD' })
+  currency?: 'CUP' | 'USD';
+
+  /** Tasa manual; si falta y la moneda es USD se usa la tasa oficial segmento III. */
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  exchangeRate?: number;
+
+  @IsOptional()
+  @IsString()
+  counterpartAccountCode?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AssetDocumentItemDto)
+  items: AssetDocumentItemDto[];
 }

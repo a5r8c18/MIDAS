@@ -14,14 +14,17 @@ import { AuthModule } from '../auth/auth.module';
 import { AccountingModule } from '../accounting/accounting.module';
 import { AuditModule } from '../audit/audit.module';
 import { FinanceModule } from '../finance/finance.module';
+import { FixedAssetDocument } from '../entities/fixed-asset-document.entity';
+import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([FixedAsset, FixedAssetArea, DepreciationHistory, DepreciationCatalog, FixedAssetInventory, Employee, Supplier, CostCenter]),
+    TypeOrmModule.forFeature([FixedAsset, FixedAssetDocument, FixedAssetArea, DepreciationHistory, DepreciationCatalog, FixedAssetInventory, Employee, Supplier, CostCenter]),
     forwardRef(() => AuthModule),
     forwardRef(() => AccountingModule),
     forwardRef(() => FinanceModule),
     AuditModule,
+    ExchangeRatesModule,
   ],
   controllers: [FixedAssetsController],
   providers: [FixedAssetsService],

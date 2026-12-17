@@ -49,9 +49,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.inventory, async () => {
         await offlineDb.inventory.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.inventory.add({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.inventory.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('inventory', companyId, items.length);
@@ -78,9 +78,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.movements, async () => {
         await offlineDb.movements.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.movements.put({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.movements.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('movements', companyId, items.length);
@@ -119,14 +119,14 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.invoices, async () => {
         await offlineDb.invoices.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.invoices.put({
+        await offlineDb.invoices.bulkPut(
+        items.map((item: any) => ({
             ...item,
             companyId,
             items: item.items ?? [],
             lastSyncedAt: now,
-          });
-        }
+          }))
+        );
       });
 
       await this.updateSyncMeta('invoices', companyId, items.length);
@@ -166,9 +166,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.warehouses, async () => {
         await offlineDb.warehouses.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.warehouses.put({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.warehouses.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('warehouses', companyId, items.length);
@@ -193,9 +193,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.accounts, async () => {
         await offlineDb.accounts.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.accounts.put({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.accounts.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('accounts', companyId, items.length);
@@ -239,9 +239,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.employees, async () => {
         await offlineDb.employees.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.employees.put({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.employees.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('employees', companyId, items.length);
@@ -258,17 +258,20 @@ export class OfflineDataService {
 
   async syncFixedAssets(companyId: number): Promise<void> {
     try {
-      const params = new HttpParams().set('companyId', companyId.toString());
-      const items = await firstValueFrom(
-        this.http.get<any[]>(`${this.apiUrl}/fixed-assets`, { params })
+      const params = new HttpParams()
+        .set('companyId', companyId.toString())
+        .set('limit', '10000');
+      const response = await firstValueFrom(
+        this.http.get<{ assets: any[] }>(`${this.apiUrl}/fixed-assets`, { params })
       );
+      const items = response.assets ?? [];
       const now = new Date().toISOString();
 
       await offlineDb.transaction('rw', offlineDb.fixedAssets, async () => {
         await offlineDb.fixedAssets.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.fixedAssets.add({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.fixedAssets.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('fixedAssets', companyId, items.length);
@@ -293,9 +296,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.stockLimits, async () => {
         await offlineDb.stockLimits.where('companyId').equals(companyId).delete();
-        for (const item of items) {
-          await offlineDb.stockLimits.put({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.stockLimits.bulkPut(
+          items.map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('stockLimits', companyId, items.length);
@@ -320,9 +323,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.purchases, async () => {
         await offlineDb.purchases.where('companyId').equals(companyId).delete();
-        for (const item of items ?? []) {
-          await offlineDb.purchases.put({ ...item, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.purchases.bulkPut(
+          (items ?? []).map(item => ({ ...item, companyId, lastSyncedAt: now }))
+        );
       });
 
       await this.updateSyncMeta('purchases', companyId, (items ?? []).length);
@@ -353,9 +356,9 @@ export class OfflineDataService {
           .where('[kind+companyId]')
           .equals([kind, companyId])
           .delete();
-        for (const item of items ?? []) {
-          await offlineDb.reports.put({ ...item, kind, companyId, lastSyncedAt: now });
-        }
+        await offlineDb.reports.bulkPut(
+          (items ?? []).map(item => ({ ...item, kind, companyId, lastSyncedAt: now }))
+        );
       });
       await this.updateSyncMeta(`reports:${kind}`, companyId, (items ?? []).length);
     } catch {
@@ -384,9 +387,9 @@ export class OfflineDataService {
 
       await offlineDb.transaction('rw', offlineDb.companies, async () => {
         await offlineDb.companies.clear();
-        for (const item of items) {
-          await offlineDb.companies.put({ ...item, lastSyncedAt: now });
-        }
+        await offlineDb.companies.bulkPut(
+          items.map(item => ({ ...item, lastSyncedAt: now }))
+        );
       });
     } catch (error) {
       console.warn('Sync companies failed:', error);

@@ -56,9 +56,11 @@ export interface FixedAsset {
   employeeId?: string;
   costCenterId?: string;
   costCenter?: { id: string; name: string; expenseAccountCode?: string };
+  assetAccountCode?: string;
+  documentId?: number;
   depreciationRate: number;
   currentValue: number;
-  status: 'active' | 'disposed' | 'transferred' | 'fully_depreciated';
+  status: 'active' | 'disposed' | 'transferred' | 'fully_depreciated' | 'annulled';
   created_at: string;
   updated_at: string;
   companyId?: number;

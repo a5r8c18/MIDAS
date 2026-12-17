@@ -18,6 +18,10 @@ import { Account } from '../entities/account.entity';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction, AuditResource } from '../entities/audit-log.entity';
 import { FinanceService } from '../finance/finance.service';
+import { FixedAssetDocument } from '../entities/fixed-asset-document.entity';
+import { CreateAssetDocumentDto, AssetDocumentItemDto } from './dto/fixed-asset.dto';
+import { ExchangeRatesService } from '../exchange-rates/exchange-rates.service';
+import { DocumentSequenceService } from '../common/sequence/document-sequence.service';
 
 @Injectable()
 export class FixedAssetsService {
@@ -53,6 +57,10 @@ export class FixedAssetsService {
     private readonly financeService: FinanceService,
     private readonly accountMappingService: AccountMappingService,
     private readonly auditService: AuditService,
+    private readonly exchangeRatesService: ExchangeRatesService,
+    private readonly sequenceService: DocumentSequenceService,
+    @InjectRepository(FixedAssetDocument)
+    private readonly documentRepo: Repository<FixedAssetDocument>,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -2418,6 +2426,429 @@ export class FixedAssetsService {
     return this.areaRepo.remove(area);
   }
 
+  // ──────────────── DOCUMENTOS DE COMPRA DE AFT ────────────────
+
+  private static r2(n: number) {
+    return Math.round(n * 100) / 100;
+  }
+
+  /**
+   * Crea un documento de alta de AFT: encabezado (entidad, documento,
+   * moneda, contrapartida) + N activos. Genera UN solo comprobante
+   * (débito 240 por activo / crédito contrapartida por el total en CUP)
+   * y, para 'compra', UNA sola CxP por el total del documento.
+   */
+  async createDocument(
+    companyId: number,
+    data: CreateAssetDocumentDto,
+    userName?: string,
+  ) {
+    if (!data.items?.length) {
+      throw new BadRequestException('El documento debe tener al menos un activo');
+    }
+
+    const currency = data.currency || 'CUP';
+    let exchangeRate = 1;
+    if (currency === 'USD') {
+      exchangeRate = data.exchangeRate ?? 0;
+      if (!exchangeRate) {
+        const rates = await this.exchangeRatesService.getUsdRates();
+        exchangeRate = rates.segmentoIII ?? 0;
+      }
+      if (!exchangeRate) {
+        throw new BadRequestException(
+          'No se pudo obtener la tasa USD→CUP (segmento III del BCC). Intente más tarde.',
+        );
+      }
+    }
+
+    // Validaciones y preparación por item (fuera de la transacción)
+    const prepared: {
+      item: AssetDocumentItemDto;
+      depRate: number;
+      responsiblePerson: string;
+      areaName: string;
+      openingAccumulated: number;
+    }[] = [];
+    for (const item of data.items) {
+      const depRate = await this.getDepreciationRateFromCatalog(
+        companyId, item.groupNumber, item.subgroup,
+      );
+      if (depRate == null || depRate <= 0) {
+        throw new BadRequestException(
+          `El subgrupo ${item.subgroup} del grupo ${item.groupNumber} no tiene tasa de depreciación válida`,
+        );
+      }
+      let responsiblePerson = item.responsiblePerson || '';
+      if (item.costCenterId) {
+        const cc = await this.getCostCenterWithExpenseAccount(companyId, item.costCenterId);
+        if (cc) responsiblePerson = cc.expenseAccountCode || '';
+      } else if (item.employeeId) {
+        const emp = await this.employeeRepo.findOneBy({ id: item.employeeId, companyId });
+        if (emp) responsiblePerson = `${emp.firstName} ${emp.lastName}`.trim();
+      }
+      const area = item.areaId
+        ? await this.areaRepo.findOneBy({ id: item.areaId, companyId })
+        : null;
+      const isOpening = data.acquisitionType === 'carga_inicial';
+      const openingAccumulated = isOpening
+        ? FixedAssetsService.r2(Number(item.openingAccumulatedDepreciation || 0) * exchangeRate)
+        : 0;
+      if (openingAccumulated > FixedAssetsService.r2(item.acquisitionValue * exchangeRate)) {
+        throw new BadRequestException(
+          `La depreciación acumulada de ${item.assetCode} no puede superar su valor`,
+        );
+      }
+      prepared.push({
+        item, depRate, responsiblePerson,
+        areaName: area?.name ?? 'N/D', openingAccumulated,
+      });
+    }
+
+    // Proveedor del encabezado
+    let supplierName = 'Proveedor AFT';
+    let supplierNit = 'N/D';
+    if (data.supplierId) {
+      const supplier = await this.supplierRepo.findOneBy({ id: data.supplierId, companyId });
+      if (supplier) {
+        supplierName = supplier.businessName;
+        supplierNit = supplier.nit || '';
+      }
+    }
+
+    const docNumber = await this.sequenceService.nextFormatted(
+      companyId, 'fixed-asset-document', 'AFD',
+    );
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const docRepo = manager.getRepository(FixedAssetDocument);
+      const assetRepoTx = manager.getRepository(FixedAsset);
+
+      const totalForeign = FixedAssetsService.r2(
+        data.items.reduce((s, i) => s + Number(i.acquisitionValue), 0),
+      );
+      const totalCup = FixedAssetsService.r2(
+        data.items.reduce((s, i) => s + Number(i.acquisitionValue) * exchangeRate, 0),
+      );
+
+      const doc = docRepo.create({
+        companyId,
+        documentNumber: docNumber,
+        acquisitionType: data.acquisitionType,
+        supplierId: data.supplierId || null,
+        supplierName: data.supplierId ? supplierName : null,
+        supplierNit: data.supplierId ? supplierNit : null,
+        documentRef: data.documentRef || null,
+        comment: data.comment || null,
+        currency,
+        exchangeRate,
+        totalAmount: totalForeign,
+        totalAmountCup: totalCup,
+        counterpartAccountCode: data.counterpartAccountCode || null,
+        status: 'active',
+        createdBy: userName || 'Sistema',
+      });
+      const savedDoc = await docRepo.save(doc);
+
+      // ── Crear cada activo (sin voucher propio) ──
+      const assets: FixedAsset[] = [];
+      for (const p of prepared) {
+        const valueCup = FixedAssetsService.r2(p.item.acquisitionValue * exchangeRate);
+        const asset = new FixedAsset();
+        asset.companyId = companyId;
+        asset.documentId = savedDoc.id;
+        asset.assetCode = p.item.assetCode;
+        asset.name = p.item.name;
+        asset.description = p.item.description || '';
+        asset.groupNumber = p.item.groupNumber;
+        asset.subgroup = p.item.subgroup;
+        asset.subgroupDetail = p.item.subgroupDetail || '';
+        asset.acquisitionValue = valueCup;
+        asset.acquisitionDate = p.item.acquisitionDate;
+        asset.acquisitionType = data.acquisitionType;
+        asset.areaId = p.item.areaId || null;
+        asset.location = p.item.location || '';
+        asset.responsiblePerson = p.responsiblePerson;
+        asset.employeeId = p.item.employeeId || null;
+        asset.costCenterId = p.item.costCenterId || null;
+        asset.supplierId = data.supplierId || null;
+        asset.assetAccountCode = p.item.assetAccountCode || null;
+        asset.depreciationRate = p.depRate;
+        asset.openingDate = data.acquisitionType === 'carga_inicial'
+          ? p.item.openingDate || p.item.acquisitionDate : null;
+        asset.openingAccumulatedDepreciation = p.openingAccumulated;
+        asset.accumulatedDepreciation = p.openingAccumulated;
+        asset.currentValue = FixedAssetsService.r2(valueCup - p.openingAccumulated);
+        asset.status = asset.currentValue <= 0 ? 'fully_depreciated' : 'active';
+        if (data.acquisitionType === 'sobrante') {
+          asset.investigationType = 'surplus';
+          asset.investigationStatus = 'pending';
+          asset.investigationAmount = valueCup;
+        }
+        const saved = await assetRepoTx.save(asset);
+        await this.upsertFixedAssetInventory(saved, undefined, manager);
+        assets.push(saved);
+      }
+
+      // ── UN comprobante para todo el documento ──
+      const isOpening = data.acquisitionType === 'carga_inicial';
+      const assetAccountDefault =
+        (await this.accountMappingService.getAccountForMapping(
+          companyId, MappingType.FIXED_ASSET_ACQUISITION,
+        )) || '240';
+      const accumulatedAccount = isOpening
+        ? (await this.accountMappingService.getAccountForMapping(
+            companyId, MappingType.FIXED_ASSET_ACCUMULATED_DEPRECIATION,
+          )) || '375'
+        : null;
+
+      let counterpartAccount: string;
+      let counterpartDescription: string;
+      if (data.counterpartAccountCode) {
+        counterpartAccount = data.counterpartAccountCode;
+        counterpartDescription = 'Cuenta seleccionada por el usuario';
+      } else if (isOpening) {
+        counterpartAccount = '600';
+        counterpartDescription = 'Carga inicial de AFT (valor neto)';
+      } else if (data.acquisitionType === 'donacion') {
+        counterpartAccount =
+          (await this.accountMappingService.getAccountForMapping(
+            companyId, MappingType.FIXED_ASSET_DONATION_RECEIVED,
+          )) || '620';
+        counterpartDescription = 'Donación recibida de AFT';
+      } else if (data.acquisitionType === 'sobrante') {
+        counterpartAccount =
+          (await this.accountMappingService.getAccountForMapping(
+            companyId, MappingType.INVENTORY_SURPLUS_INVESTIGATION,
+          )) || '555';
+        counterpartDescription = 'Sobrante de AFT en investigación';
+          } else {
+        counterpartAccount =
+          (await this.accountMappingService.getAccountForMapping(
+            companyId, MappingType.PURCHASE_ORDER,
+          )) || '405';
+        counterpartDescription = 'Obligación por compra de AFT';
+      }
+
+      if (data.acquisitionType === 'compra' && !counterpartAccount.startsWith('405')) {
+        throw new BadRequestException(
+          'La cuenta de contrapartida de una compra de AFT debe ser una subcuenta de la 405 (Cuentas por Pagar)',
+        );
+      }
+
+      const transitAccount =
+        data.acquisitionType === 'compra'
+          ? (await this.accountMappingService.getAccountForMapping(
+              companyId, MappingType.INVENTORY_TRANSIT,
+            )) || '699'
+          : null;
+
+      const lines: any[] = [];
+      let counterpartCredit = 0;
+      for (const p of prepared) {
+        const asset = assets[prepared.indexOf(p)];
+        const valueCup = asset.acquisitionValue;
+        const accCup = p.openingAccumulated;
+              lines.push({
+          accountCode: p.item.assetAccountCode || assetAccountDefault,
+          debit: valueCup,
+          credit: 0,
+          areaId: p.item.areaId || null,
+          costCenterId: p.item.costCenterId || null,
+          element: `Grupo ${p.item.groupNumber}`,
+          subelement: (p.item.subgroup || '').slice(0, 50) || null,
+          description: `Alta AFT ${asset.assetCode} - ${asset.name} - Doc ${docNumber}`,
+        });
+        if (accCup > 0 && accumulatedAccount) {
+          lines.push({
+            accountCode: accumulatedAccount,
+            debit: 0,
+            credit: accCup,
+            areaId: p.item.areaId || null,
+            costCenterId: p.item.costCenterId || null,
+            element: `Grupo ${p.item.groupNumber}`,
+            subelement: (p.item.subgroup || '').slice(0, 50) || null,
+            description: `Dep. acumulada carga inicial ${asset.assetCode}`,
+          });
+        }
+        counterpartCredit += valueCup - accCup;
+      }
+      counterpartCredit = FixedAssetsService.r2(counterpartCredit);
+           if (counterpartCredit > 0) {
+        lines.push({
+          accountCode: data.acquisitionType === 'compra' ? transitAccount : counterpartAccount,
+          debit: 0,
+          credit: counterpartCredit,
+          description:
+            data.acquisitionType === 'compra'
+              ? `Transitoria compra AFT Doc ${docNumber}`
+              : counterpartDescription,
+        });
+      }
+
+      const voucher = await this.voucherService.createVoucherFromModule(
+        companyId, 'fixed-assets', `AFD-${savedDoc.id}`,
+        {
+          date: data.items[0].acquisitionDate || new Date().toISOString().split('T')[0],
+          description: `${this.getAcquisitionTypeLabel(data.acquisitionType)}: Documento ${docNumber} - ${assets.length} activo(s) - ${supplierName}`,
+          type: 'fixed-assets',
+          reference: data.documentRef || docNumber,
+          createdBy: userName || 'Sistema',
+          lines,
+        },
+        manager,
+      );
+
+      // ── UNA sola CxP para 'compra' ──
+      let payableId: string | null = null;
+      if (data.acquisitionType === 'compra' && counterpartCredit > 0) {
+        const dueDate = new Date(data.items[0].acquisitionDate || Date.now());
+        dueDate.setDate(dueDate.getDate() + 30);
+        const payable = await this.financeService.createPayable(companyId, {
+          purchaseNumber: docNumber,
+          supplierName,
+          supplierNit,
+          supplierId: data.supplierId || undefined,
+          thirdPartyType: 'supplier',
+          transitAccountCode: transitAccount,
+          accountCode: counterpartAccount,
+          originalAmount: totalForeign,
+          currency,
+          exchangeRate,
+          invoiceNumber: data.documentRef || undefined,
+          invoiceDate: data.items[0].acquisitionDate,
+          dueDate: dueDate.toISOString().split('T')[0],
+          status: 'pending',
+          notes: `CxP documento AFT ${docNumber} — ${totalForeign} ${currency} (equiv. ${totalCup} CUP)`,
+        }, manager);
+        payableId = (payable as any)?.id ?? null;
+      }
+
+      savedDoc.voucherId = (voucher as any)?.id ?? null;
+      savedDoc.payableId = payableId;
+      savedDoc.counterpartAccountCode = counterpartAccount;
+      await docRepo.save(savedDoc);
+
+      return { document: savedDoc, assets, voucherNumber: (voucher as any)?.voucherNumber };
+    });
+
+    await this.auditService.log({
+      companyId,
+      userName: userName || 'Sistema',
+      action: AuditAction.CREATE,
+      resource: AuditResource.FIXED_ASSET,
+      resourceId: String(result.document.id),
+      resourceName: result.document.documentNumber,
+      newValues: { documentNumber: result.document.documentNumber, assets: result.assets.length },
+    });
+
+    return result;
+  }
+
+  async findDocuments(companyId: number, status?: string) {
+    const where: any = { companyId };
+    if (status) where.status = status;
+    const documents = await this.documentRepo.find({
+      where,
+      order: { createdAt: 'DESC' },
+    });
+    return { documents };
+  }
+
+  async findDocument(companyId: number, id: number) {
+    const document = await this.documentRepo.findOneBy({ id, companyId });
+    if (!document) throw new NotFoundException(`Documento AFT #${id} no encontrado`);
+    const assets = await this.assetRepo.find({
+      where: { documentId: id, companyId },
+      order: { assetCode: 'ASC' },
+    });
+    return { document, assets };
+  }
+
+  /**
+   * Anula un documento de AFT: revierte el comprobante, anula la CxP
+   * (si existe y no tiene pagos) y marca los activos como 'annulled'
+   * conservándolos en el historial. Solo permitido si ningún activo
+   * tiene depreciación procesada ni movimientos posteriores.
+   */
+  async annulDocument(companyId: number, id: number, reason: string | undefined, userName?: string) {
+    const document = await this.documentRepo.findOneBy({ id, companyId });
+    if (!document) throw new NotFoundException(`Documento AFT #${id} no encontrado`);
+    if (document.status === 'annulled') {
+      throw new BadRequestException(`El documento ${document.documentNumber} ya está anulado`);
+    }
+
+    const assets = await this.assetRepo.find({ where: { documentId: id, companyId } });
+    if (assets.length === 0) {
+      throw new BadRequestException('El documento no tiene activos asociados');
+    }
+    const moved = assets.filter(
+      (a) => !['active', 'fully_depreciated'].includes(a.status),
+    );
+    if (moved.length > 0) {
+      throw new BadRequestException(
+        `No se puede anular: el activo ${moved[0].assetCode} tiene movimientos posteriores (baja/traspaso)`,
+      );
+    }
+    const depCount = await this.depreciationHistoryRepo.count({
+      where: { assetId: In(assets.map((a) => a.id)) },
+    });
+    if (depCount > 0) {
+      throw new BadRequestException(
+        'No se puede anular: los activos del documento ya tienen depreciación procesada',
+      );
+    }
+
+    // La CxP se anula en su propia transacción (FinanceService maneja la suya).
+    if (document.payableId) {
+      await this.financeService.annulPayable(companyId, document.payableId);
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      if (document.voucherId) {
+        await this.voucherService.updateVoucherStatus(
+          companyId, document.voucherId, 'cancelled', manager,
+        );
+      }
+      const assetRepoTx = manager.getRepository(FixedAsset);
+      const inventoryRepoTx = manager.getRepository(FixedAssetInventory);
+      const today = new Date().toISOString().split('T')[0];
+      for (const asset of assets) {
+        asset.status = 'annulled';
+        asset.disposalType = 'anulacion_documento';
+        asset.disposalDate = today;
+        asset.disposalReason = `Documento ${document.documentNumber} anulado${reason ? `: ${reason}` : ''}`;
+        await assetRepoTx.save(asset);
+        await inventoryRepoTx.update(
+          { assetId: asset.id },
+          { status: 'disposed', disposalType: 'anulacion_documento', disposalDate: new Date(today) },
+        );
+      }
+      document.status = 'annulled';
+      document.annulledAt = new Date();
+      document.annulmentReason = reason || null;
+      await manager.getRepository(FixedAssetDocument).save(document);
+    });
+
+    return { annulled: true, documentNumber: document.documentNumber };
+  }
+
+  /**
+   * Editar = anular el documento actual y crear uno nuevo con los datos
+   * corregidos (los comprobantes de origen son inmutables por diseño).
+   */
+  async updateDocument(
+    companyId: number,
+    id: number,
+    data: CreateAssetDocumentDto,
+    userName?: string,
+  ) {
+    const existing = await this.documentRepo.findOneBy({ id, companyId });
+    if (!existing) throw new NotFoundException(`Documento AFT #${id} no encontrado`);
+    await this.annulDocument(companyId, id, 'Edición de documento', userName);
+    return this.createDocument(companyId, data, userName);
+  }
+
   // ──────────────── MÉTODOS AUXILIARES ────────────────
 
   private getAcquisitionTypeLabel(type: string): string {
@@ -2434,6 +2865,7 @@ export class FixedAssetsService {
     const labels: Record<string, string> = {
       active: 'Activo',
       disposed: 'Dado de baja',
+      annulled: 'Anulado',
       fully_depreciated: 'Totalmente depreciado',
       transferred: 'Trasladado',
     };
@@ -2489,7 +2921,7 @@ export class FixedAssetsService {
     // Solo activos vigentes: la baja revierte el comprobante, así que el
     // activo dispuesto sale de ambos lados de la conciliación.
     const assets = await this.assetRepo.find({ where: { companyId } });
-    const live = assets.filter((a) => a.status !== 'disposed');
+   const live = assets.filter((a) => !['disposed', 'annulled'].includes(a.status));
 
     interface Group {
       code: string;

@@ -191,6 +191,10 @@ export class FixedAsset {
   @Column({ name: 'counterpart_account_code', type: 'varchar', length: 50, nullable: true })
   counterpartAccountCode: string | null;
 
+  /** Documento de compra de AFT que originó el alta (null = alta individual histórica). */
+  @Column({ name: 'document_id', type: 'int', nullable: true })
+  documentId: number | null;
+
   @Column({ length: 20, default: 'active' })
   status: string;
 

@@ -563,8 +563,9 @@ export class VoucherService {
         credit: line.credit,
         description: line.description,
         costCenterId: line.costCenterId,
-        element: account.type === 'expense' ? element : null,
-        subelement: account.type === 'expense' ? subelement : null,
+        areaId: line.areaId ?? null,
+        element: element || null,
+        subelement: subelement || null,
         reference: line.reference || null,
       });
     }

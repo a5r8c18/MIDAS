@@ -113,6 +113,7 @@ import { DepreciationCatalog } from './entities/depreciation-catalog.entity';
 import { DepreciationHistory } from './entities/depreciation-history.entity';
 import { FixedAssetInventory } from './entities/fixed-asset-inventory.entity';
 import { FixedAssetArea } from './entities/fixed-asset-area.entity';
+import { FixedAssetDocument } from './entities/fixed-asset-document.entity';
 import { LoginAttempt } from './entities/login-attempt.entity';
 import { Subaccount } from './entities/subaccount.entity';
 import { UserMFA } from './entities/user-mfa.entity';
@@ -149,6 +150,7 @@ import { DocumentSequence } from './entities/document-sequence.entity';
           InvoiceItem,
           FixedAsset,
           FixedAssetArea,
+          FixedAssetDocument,
           ReceptionReport,
           ReceptionReportItem,
           DeliveryReport,
