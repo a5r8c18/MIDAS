@@ -207,10 +207,20 @@ export class SidebarComponent {
       route: '/billing/fixed-assets',
       hasSubmenu: true,
       isExpanded: false,
-      submenu: [
+          submenu: [
         { icon: 'Package', label: 'Activos', route: '/billing/fixed-assets' },
         { icon: 'MapPin', label: 'Áreas', route: '/billing/fixed-assets/areas' },
-        { icon: 'FileText', label: 'Reportes', route: '/billing/fixed-assets/reports' },
+        {
+          icon: 'FileText',
+          label: 'Reportes',
+          hasSubmenu: true,
+          isExpanded: false,
+          submenu: [
+            { icon: 'ArrowRightLeft', label: 'Movimientos', route: '/billing/fixed-assets/reports/movements' },
+            { icon: 'CheckCircle', label: 'Conciliación de saldos', route: '/billing/fixed-assets/reports' },
+            { icon: 'FileSpreadsheet', label: 'Documentos', route: '/billing/fixed-assets/reports/depreciation' },
+          ]
+        },
       ]
     },
     { 

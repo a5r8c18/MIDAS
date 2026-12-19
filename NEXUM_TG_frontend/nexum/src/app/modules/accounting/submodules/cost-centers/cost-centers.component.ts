@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { debounceTime, distinctUntilChanged } from 'rxjs';
 import { Subject } from 'rxjs';
+import { LoadingComponent } from '../../../../shared/components/loading/loading.component';
 import { AccountingService, CostCenter, CostCenterFilters, CostCenterStatistics, Account } from '../../../../core/services/accounting.service';
 import { ConfirmDialogService } from '../../../../core/services/confirm-dialog.service';
 import { PaginationComponent } from '../../../../shared/components/pagination/pagination.component';
@@ -10,7 +11,7 @@ import { PaginationComponent } from '../../../../shared/components/pagination/pa
 @Component({
   selector: 'app-cost-centers',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule,LoadingComponent, ReactiveFormsModule, PaginationComponent],
   templateUrl: './cost-centers.component.html',
 })
 export class CostCentersComponent implements OnInit {

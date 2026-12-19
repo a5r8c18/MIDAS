@@ -87,6 +87,52 @@ export interface CreateAssetDocumentPayload {
   items: AssetDocumentItem[];
 }  
 
+export type MovementDocumentType = 'disposal' | 'transfer' | 'investigation';
+
+export interface MovementDocumentItem {
+  id: number;
+  documentId: number;
+  assetId: number;
+  assetCode: string;
+  assetName: string;
+  voucherId: string | null;
+  snapshot: Record<string, any> | null;
+  financeRefs: Record<string, any> | null;
+  createdAt: string;
+}
+
+export interface MovementDocument {
+  id: number;
+  documentNumber: string;
+  movementType: MovementDocumentType;
+  detailType: string | null;
+  movementDate: string;
+  reason: string | null;
+  comment: string | null;
+  totalAmount: number;
+  status: 'active' | 'annulled';
+  createdAt: string;
+  createdBy?: string;
+  items?: MovementDocumentItem[];
+}
+
+export interface CreateDisposalDocumentPayload {
+  disposalType: DisposalConcept;
+  reason: string;
+  disposalDate?: string;
+  comment?: string;
+  items: { assetId: number; saleAmount?: number }[];
+}
+
+export interface CreateTransferDocumentPayload {
+  assetIds: number[];
+  targetAreaId?: number;
+  targetCostCenterId?: string;
+  reason: string;
+  transferDate: string;
+  comment?: string;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -217,6 +263,12 @@ export class FixedAssetsService {
     return this.http.post(`${this.apiUrl}/depreciation/process`, { year, month });
   }
 
+  getDepreciationReport(year: number, month: number): Observable<any> {
+    return this.http.get(`${this.apiUrl}/depreciation-report`, {
+      params: { year: year.toString(), month: month.toString() },
+    });
+  }  
+
   getDepreciationCatalog(useCache = true): Observable<DepreciationGroup[]> {
     if (useCache && this.cachedCatalog) {
       return of(this.cachedCatalog);
@@ -292,6 +344,37 @@ export class FixedAssetsService {
       tap(() => this.cachedAssets = null)
     );
   }  
+
+    // ──────────────── DOCUMENTOS DE MOVIMIENTOS ────────────────
+
+  getMovementDocuments(type?: 'disposal' | 'transfer' | 'investigation', status?: string): Observable<{ documents: MovementDocument[] }> {
+    const params: Record<string, string> = {};
+    if (type) params['type'] = type;
+    if (status) params['status'] = status;
+    return this.http.get<{ documents: MovementDocument[] }>(`${this.apiUrl}/movement-documents`, { params });
+  }
+
+  getMovementDocument(id: number): Observable<{ document: MovementDocument }> {
+    return this.http.get<{ document: MovementDocument }>(`${this.apiUrl}/movement-documents/${id}`);
+  }
+
+  createDisposalDocument(payload: CreateDisposalDocumentPayload): Observable<any> {
+    return this.http.post(`${this.apiUrl}/movement-documents/disposal`, payload).pipe(
+      tap(() => this.cachedAssets = null)
+    );
+  }
+
+  createTransferDocument(payload: CreateTransferDocumentPayload): Observable<any> {
+    return this.http.post(`${this.apiUrl}/movement-documents/transfer`, payload).pipe(
+      tap(() => this.cachedAssets = null)
+    );
+  }
+
+  annulMovementDocument(id: number, reason?: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/movement-documents/${id}/annul`, { reason }).pipe(
+      tap(() => this.cachedAssets = null)
+    );
+  }
 }
 
 export type { FixedAsset, FixedAssetArea, CreateFixedAssetDto, UpdateFixedAssetDto, DepreciationGroup, FixedAssetFilters, DisposeAssetDto, RevalueAssetDto, AcquisitionConcept, DisposalConcept, PendingInvestigation, ResolveInvestigationDto, AddImprovementDto, TransferAssetDto };

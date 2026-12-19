@@ -1,0 +1,68 @@
+<div class="p-6 space-y-5">
+
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Reporte de Depreciación</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Detalle mensual por activo y comprobante generado</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <select [(ngModel)]="reportMonth" (change)="load()"
+              class="border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-slate-800">
+        @for (m of monthNames; track $index) {
+          <option [value]="$index + 1">{{ m }}</option>
+        }
+      </select>
+      <select [(ngModel)]="reportYear" (change)="load()"
+              class="border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-slate-800">
+        @for (y of [2024, 2025, 2026, 2027]; track y) {
+          <option [value]="y">{{ y }}</option>
+        }
+      </select>
+    </div>
+  </div>
+
+  @if (isLoading()) {
+    <app-loading message="Cargando reporte..." color="amber" />
+  } @else if (report(); as r) {
+    @if (!r.processed) {
+      <div class="bg-white dark:bg-slate-800 rounded-xl p-10 text-center text-sm text-slate-500 dark:text-slate-400 shadow-sm border border-slate-200 dark:border-slate-700">
+        El período {{ monthNames[reportMonth - 1] }}/{{ reportYear }} no tiene depreciación procesada.
+      </div>
+    } @else {
+      <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 text-sm text-amber-800 dark:text-amber-300">
+        <strong>{{ r.assetCount }}</strong> activo(s) depreciados —
+        Total: <strong>{{ r.totalDepreciation | number:'1.2-2' }}</strong>
+        @if (r.voucher; as v) {
+          — Comprobante <strong>{{ v.voucherNumber }}</strong> ({{ v.date }}, {{ v.status }})
+        }
+      </div>
+
+      <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+        <div class="max-h-[65vh] overflow-y-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 sticky top-0">
+              <tr>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Código</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Activo</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Cuota</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Dep. acumulada</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Valor actual</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+              @for (item of r.items; track item.assetId) {
+                <tr>
+                  <td class="px-3 py-2 font-mono text-xs">{{ item.assetCode }}</td>
+                  <td class="px-3 py-2">{{ item.name }}</td>
+                  <td class="px-3 py-2 text-right">{{ item.monthlyDepreciation | number:'1.2-2' }}</td>
+                  <td class="px-3 py-2 text-right">{{ item.accumulatedDepreciation | number:'1.2-2' }}</td>
+                  <td class="px-3 py-2 text-right font-medium">{{ item.currentValue | number:'1.2-2' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    }
+  }
+</div>

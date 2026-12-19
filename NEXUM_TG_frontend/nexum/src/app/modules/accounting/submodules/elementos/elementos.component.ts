@@ -4,11 +4,12 @@ import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } 
 import { SubelementsService, Subelement, SubelementCategory, SubelementFilters } from '../../../../core/services/subelements.service';
 import { ConfirmDialogService } from '../../../../core/services/confirm-dialog.service';
 import { PaginationComponent } from '../../../../shared/components/pagination/pagination.component';
+import { LoadingComponent } from '../../../../shared/components/loading/loading.component';
 
 @Component({
   selector: 'app-elementos',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule, PaginationComponent],
+  imports: [CommonModule, FormsModule,LoadingComponent, ReactiveFormsModule, PaginationComponent],
   templateUrl: './elementos.component.html',
 })
 export class ElementosComponent implements OnInit {

@@ -6,11 +6,11 @@ import { Subject } from 'rxjs';
 import { AccountingService, Account, AccountFilters, AccountStatistics, Subaccount } from '../../../../core/services/accounting.service';
 import { ConfirmDialogService } from '../../../../core/services/confirm-dialog.service';
 import { EnterAsTabDirective } from '../../../../shared/directives/enter-as-tab.directive';
-
+import { LoadingComponent } from '../../../../shared/components/loading/loading.component';
 @Component({
   selector: 'app-accounts',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule, EnterAsTabDirective],
+  imports: [CommonModule, FormsModule,LoadingComponent, ReactiveFormsModule, EnterAsTabDirective],
   templateUrl: './accounts.component.html',
 })
 export class AccountsComponent implements OnInit {

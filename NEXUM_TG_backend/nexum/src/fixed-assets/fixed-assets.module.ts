@@ -16,10 +16,12 @@ import { AuditModule } from '../audit/audit.module';
 import { FinanceModule } from '../finance/finance.module';
 import { FixedAssetDocument } from '../entities/fixed-asset-document.entity';
 import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
+import { FixedAssetMovementDocument } from '../entities/fixed-asset-movement-document.entity';
+import { FixedAssetMovementDocumentItem } from '../entities/fixed-asset-movement-document-item.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([FixedAsset, FixedAssetDocument, FixedAssetArea, DepreciationHistory, DepreciationCatalog, FixedAssetInventory, Employee, Supplier, CostCenter]),
+    TypeOrmModule.forFeature([FixedAsset,FixedAssetMovementDocument,FixedAssetMovementDocumentItem, FixedAssetDocument, FixedAssetArea, DepreciationHistory, DepreciationCatalog, FixedAssetInventory, Employee, Supplier, CostCenter]),
     forwardRef(() => AuthModule),
     forwardRef(() => AccountingModule),
     forwardRef(() => FinanceModule),

@@ -120,6 +120,8 @@ import { UserMFA } from './entities/user-mfa.entity';
 import { CorrelationIdMiddleware } from './middleware/correlation-id.middleware';
 import { MonitoringMiddleware } from './monitoring/monitoring.middleware';
 import { DocumentSequence } from './entities/document-sequence.entity';
+import { FixedAssetMovementDocument } from './entities/fixed-asset-movement-document.entity';
+import { FixedAssetMovementDocumentItem } from './entities/fixed-asset-movement-document-item.entity';
 
 @Module({
   imports: [
@@ -151,6 +153,8 @@ import { DocumentSequence } from './entities/document-sequence.entity';
           FixedAsset,
           FixedAssetArea,
           FixedAssetDocument,
+          FixedAssetMovementDocument,
+          FixedAssetMovementDocumentItem,
           ReceptionReport,
           ReceptionReportItem,
           DeliveryReport,

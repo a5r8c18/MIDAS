@@ -31,20 +31,16 @@
       <div class="fixed inset-0 z-30" (click)="closeMenus()"></div>
     }
     <div class="flex items-center gap-3">
-      <button (click)="openDepreciationModal()"
-              class="flex items-center gap-2 h-10 px-4 py-2 bg-amber-600 text-white text-sm font-medium rounded-xl hover:bg-amber-700 transition-colors shadow-sm whitespace-nowrap">
+    <button (click)="openDepreciationModal()"
+              [disabled]="!isLastDayOfMonth"
+              [title]="isLastDayOfMonth ? '' : 'La depreciación solo puede procesarse el último día del mes'"
+              class="flex items-center gap-2 h-10 px-4 py-2 bg-amber-600 text-white text-sm font-medium rounded-xl hover:bg-amber-700 transition-colors shadow-sm whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
         </svg>
         Procesar Depreciación
       </button>
-
-      <button (click)="openDocumentsModal()"
-        class="px-3 py-1.5 text-sm font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200">
-  Documentos
-</button> 
-
       <!-- Altas -->
       <div class="relative">
         <button (click)="toggleMenu('altas')"
@@ -237,15 +233,7 @@
   <!-- Tabla -->
   <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 overflow-hidden">
     @if (isLoading()) {
-      <div class="flex items-center justify-center py-20">
-        <div class="flex flex-col items-center gap-3 text-slate-500">
-          <svg class="w-8 h-8 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
-          </svg>
-          <span class="text-sm">Cargando activos...</span>
-        </div>
-      </div>
+    <app-loading message="Cargando activos..." color="blue" />
     } @else if (assets().length === 0) {
       <div class="flex flex-col items-center justify-center py-20 text-slate-400">
         <svg class="w-12 h-12 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1083,60 +1071,6 @@
     </div>
   </form>
 </app-modal> 
-  <!-- Modal Documentos de AFT -->
-<app-modal
-  [isOpen]="showDocumentsModal()"
-  title="Documentos de Activos Fijos"
-  iconEmoji="📄"
-  iconBgClass="bg-blue-50"
-  maxWidthClass="max-w-5xl"
-  (closeEvent)="showDocumentsModal.set(false)">
-  <div class="space-y-4 max-h-[70vh] overflow-y-auto">
-    @if (documents().length === 0) {
-      <p class="text-sm text-slate-500 text-center py-6">No hay documentos de activos fijos registrados.</p>
-    } @else {
-      <table class="w-full text-sm">
-        <thead class="bg-slate-50 border-b border-slate-200">
-          <tr>
-            <th class="text-left px-3 py-2 font-semibold text-slate-600">N° Documento</th>
-            <th class="text-left px-3 py-2 font-semibold text-slate-600">Concepto</th>
-            <th class="text-left px-3 py-2 font-semibold text-slate-600">Proveedor</th>
-            <th class="text-left px-3 py-2 font-semibold text-slate-600">Ref.</th>
-            <th class="text-right px-3 py-2 font-semibold text-slate-600">Total</th>
-            <th class="text-center px-3 py-2 font-semibold text-slate-600">Estado</th>
-            <th class="text-center px-3 py-2 font-semibold text-slate-600">Acciones</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          @for (doc of documents(); track doc.id) {
-            <tr [class.opacity-50]="doc.status === 'annulled'">
-              <td class="px-3 py-2 font-mono font-semibold">{{ doc.documentNumber }}</td>
-              <td class="px-3 py-2">{{ getAcquisitionConceptLabel($any(doc.acquisitionType)) }}</td>
-              <td class="px-3 py-2">{{ doc.supplierName || '—' }}</td>
-              <td class="px-3 py-2">{{ doc.documentRef || '—' }}</td>
-              <td class="px-3 py-2 text-right">{{ doc.totalAmount | number:'1.2-2' }} {{ doc.currency }}</td>
-              <td class="px-3 py-2 text-center">
-                <span class="px-2 py-0.5 text-xs rounded-full"
-                      [class.bg-green-100]="doc.status === 'active'"
-                      [class.text-green-700]="doc.status === 'active'"
-                      [class.bg-red-100]="doc.status === 'annulled'"
-                      [class.text-red-700]="doc.status === 'annulled'">
-                  {{ doc.status === 'active' ? 'Activo' : 'Anulado' }}
-                </span>
-              </td>
-              <td class="px-3 py-2 text-center">
-                @if (doc.status === 'active') {
-                  <button (click)="editDocument(doc)" class="text-blue-600 hover:text-blue-800 text-xs font-medium mr-2">Editar</button>
-                  <button (click)="annulDocument(doc)" class="text-red-600 hover:text-red-800 text-xs font-medium">Anular</button>
-                }
-              </td>
-            </tr>
-          }
-        </tbody>
-      </table>
-    }
-  </div>
-</app-modal>
 
 <!-- Formulario Documento de AFT -->
 <app-asset-document-form
@@ -1146,3 +1080,5 @@
   (closeEvent)="showDocumentForm.set(false)"
   (savedEvent)="onDocumentSaved()">
 </app-asset-document-form>
+
+

@@ -22,6 +22,9 @@ import { FixedAssetDocument } from '../entities/fixed-asset-document.entity';
 import { CreateAssetDocumentDto, AssetDocumentItemDto } from './dto/fixed-asset.dto';
 import { ExchangeRatesService } from '../exchange-rates/exchange-rates.service';
 import { DocumentSequenceService } from '../common/sequence/document-sequence.service';
+import { FixedAssetMovementDocument } from '../entities/fixed-asset-movement-document.entity';
+import { FixedAssetMovementDocumentItem } from '../entities/fixed-asset-movement-document-item.entity';
+import { CreateDisposalDocumentDto, CreateTransferDocumentDto } from './dto/fixed-asset.dto';
 
 @Injectable()
 export class FixedAssetsService {
@@ -61,6 +64,10 @@ export class FixedAssetsService {
     private readonly sequenceService: DocumentSequenceService,
     @InjectRepository(FixedAssetDocument)
     private readonly documentRepo: Repository<FixedAssetDocument>,
+        @InjectRepository(FixedAssetMovementDocument)
+    private readonly movementDocRepo: Repository<FixedAssetMovementDocument>,
+    @InjectRepository(FixedAssetMovementDocumentItem)
+    private readonly movementDocItemRepo: Repository<FixedAssetMovementDocumentItem>,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -548,6 +555,7 @@ export class FixedAssetsService {
       proceedsAccountCode?: string;
     },
     userName?: string,
+   options?: { skipMovementDocument?: boolean },
   ) {
     const asset = await this.assetRepo.findOne({
       where: { id, companyId },
@@ -559,6 +567,7 @@ export class FixedAssetsService {
     }
 
     const disposalDate = data.disposalDate || new Date().toISOString().split('T')[0];
+    const preState = this.buildAssetSnapshot(asset);
     const acquisitionValue = Number(asset.acquisitionValue);
     const currentValue = Number(asset.currentValue);
     const accumulatedDepreciation = Number(asset.accumulatedDepreciation);
@@ -578,7 +587,7 @@ export class FixedAssetsService {
     }
     await this.assetRepo.save(asset);
 
-    let returnPayable: { id: string; apNumber: string; balance: number } | null = null;
+      let returnPayable: { id: string; apNumber: string; balance: number; status?: string | null } | null = null;
     let returnSplit: { pendingPart: number; paidPart: number } | null = null;
     if (data.disposalType === 'devolucion_compra') {
       try {
@@ -587,16 +596,20 @@ export class FixedAssetsService {
           (p) => p.purchaseNumber === asset.assetCode && p.status !== 'cancelled',
         );
         if (payable) {
-          returnPayable = {
+                  returnPayable = {
             id: payable.id,
             apNumber: payable.apNumber,
             balance: Number(payable.balanceAmount || 0),
+            status: (payable as any).status ?? null,
           };
         }
       } catch (error) {
         this.logger.error(`Error consultando CxP de AFT ${asset.id}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+
+    let disposalVoucher: any = null;
+    const financeRefs: Record<string, any> = {};
 
     if (acquisitionValue > 0) {
       try {
@@ -768,7 +781,7 @@ export class FixedAssetsService {
           line.costCenterId = asset.costCenterId ?? null;
         }
 
-        await this.voucherService.createVoucherFromModule(
+      disposalVoucher = await this.voucherService.createVoucherFromModule(
           companyId,
           'fixed-assets',
           String(asset.id),
@@ -803,8 +816,14 @@ export class FixedAssetsService {
     if (data.disposalType === 'devolucion_compra' && returnSplit) {
       const { pendingPart, paidPart } = returnSplit;
 
-      if (returnPayable && pendingPart > 0) {
+          if (returnPayable && pendingPart > 0) {
         try {
+          financeRefs.payableRestore = {
+            payableId: returnPayable.id,
+            previousBalanceAmount: returnPayable.balance,
+            previousStatus: returnPayable.status ?? 'pending',
+            pendingPart,
+          };
           const newBalance = Math.max(0, returnPayable.balance - pendingPart);
           await this.financeService.updatePayable(companyId, returnPayable.id, {
             status: newBalance > 0 ? 'partial' : 'cancelled',
@@ -828,7 +847,7 @@ export class FixedAssetsService {
             });
             if (supplier) supplierLabel = supplier.businessName;
           }
-          await this.financeService.createReceivable(companyId, {
+const devReceivable = await this.financeService.createReceivable(companyId, {
             invoiceNumber: `AFT-DEVOL-${asset.assetCode}`,
             customerName: supplierLabel,
             originalAmount: paidPart,
@@ -836,7 +855,8 @@ export class FixedAssetsService {
             status: 'pending',
             currency: 'CUP',
             notes: `CxC al proveedor por devolución de AFT ${asset.assetCode} ya pagado`,
-          });
+            });
+          financeRefs.devolutionReceivableId = (devReceivable as any)?.id ?? null;
           this.logger.log(`CxC por devolución AFT ${asset.assetCode} generada (${paidPart})`);
         } catch (error) {
           this.logger.error(`Error CxC por devolución AFT ${asset.id}: ${error instanceof Error ? error.message : String(error)}`);
@@ -853,7 +873,7 @@ export class FixedAssetsService {
 
       if (data.bankAccountId) {
         try {
-          await this.financeService.createBankTransaction(companyId, {
+          const saleTx = await this.financeService.createBankTransaction(companyId, {
             bankAccountId: data.bankAccountId,
             transactionNumber: `TXB-AFT-VENTA-${asset.assetCode}-${Date.now()}`,
             transactionDate: disposalDate,
@@ -864,14 +884,15 @@ export class FixedAssetsService {
             category: 'fixed-asset-sale',
             sourceModule: 'fixed-assets',
             counterpartyName: asset.responsiblePerson,
-          });
+         });
+          financeRefs.bankTransactionId = (saleTx as any)?.id ?? null;
           this.logger.log(`Transacción bancaria por venta AFT ${asset.assetCode} generada`);
         } catch (error) {
           this.logger.error(`Error transacción bancaria venta AFT ${asset.id}: ${error instanceof Error ? error.message : String(error)}`);
         }
       } else {
         try {
-          await this.financeService.createReceivable(companyId, {
+        const saleReceivable = await this.financeService.createReceivable(companyId, {
             invoiceNumber: `AFT-VENTA-${asset.assetCode}`,
             customerName: asset.responsiblePerson || 'Cliente AFT',
             originalAmount: saleAmount,
@@ -880,6 +901,7 @@ export class FixedAssetsService {
             currency: 'CUP',
             notes: `Cuenta por cobrar generada por venta de AFT ${asset.assetCode} - ${asset.name}`,
           });
+          financeRefs.saleReceivableId = (saleReceivable as any)?.id ?? null;
           this.logger.log(`Cuenta por cobrar por venta AFT ${asset.assetCode} generada`);
         } catch (error) {
           this.logger.error(`Error cuenta por cobrar venta AFT ${asset.id}: ${error instanceof Error ? error.message : String(error)}`);
@@ -930,8 +952,25 @@ export class FixedAssetsService {
       );
     }
 
+      if (!options?.skipMovementDocument) {
+      await this.recordMovementDocument(companyId, {
+        movementType: 'disposal',
+        detailType: data.disposalType,
+        movementDate: disposalDate,
+        reason: data.reason,
+        asset,
+        voucherId: (disposalVoucher as any)?.id ?? null,
+        financeRefs: Object.keys(financeRefs).length ? financeRefs : null,
+        snapshot: preState,
+      }, userName);
+    }
+
     return {
       asset,
+      movementRefs: {
+        voucherId: (disposalVoucher as any)?.id ?? null,
+        financeRefs: Object.keys(financeRefs).length ? financeRefs : null,
+      },
       accounting: {
         accumulatedDepreciation,
         residualLoss,
@@ -1384,6 +1423,7 @@ export class FixedAssetsService {
     }
 
     const resolutionDate = data.resolutionDate || new Date().toISOString().split('T')[0];
+    const preState = this.buildAssetSnapshot(asset);
 
     const shortageAccount =
       (await this.accountMappingService.getAccountForMapping(
@@ -1470,7 +1510,7 @@ export class FixedAssetsService {
       line.costCenterId = asset.costCenterId ?? null;
     }
 
-    await this.voucherService.createVoucherFromModule(
+   const invVoucher = await this.voucherService.createVoucherFromModule(
       companyId,
       'fixed-assets',
       String(asset.id),
@@ -1484,11 +1524,12 @@ export class FixedAssetsService {
       },
     );
 
+    let invReceivable: any = null;
     if (data.resolution === 'responsible') {
       try {
         const dueDate = new Date(resolutionDate);
         dueDate.setDate(dueDate.getDate() + 30);
-        await this.financeService.createReceivable(companyId, {
+        invReceivable = await this.financeService.createReceivable(companyId, {
           invoiceNumber: `AFT-FALTANTE-${asset.assetCode}`,
           customerName:
             data.responsibleName || asset.responsiblePerson || 'Responsable AFT',
@@ -1527,8 +1568,26 @@ export class FixedAssetsService {
       },
     });
 
+    const invFinanceRefs: Record<string, any> = {};
+    if ((invReceivable as any)?.id) {
+      invFinanceRefs.receivableId = (invReceivable as any).id;
+    }
+    await this.recordMovementDocument(companyId, {
+      movementType: 'investigation',
+      detailType: data.resolution,
+      movementDate: resolutionDate,
+      reason: data.notes || `Investigación AFT ${asset.assetCode}`,
+      asset,
+      voucherId: (invVoucher as any)?.id ?? null,
+      financeRefs: Object.keys(invFinanceRefs).length ? invFinanceRefs : null,
+      snapshot: preState,
+    }, userName);
+
     return {
       asset,
+      movementRefs: {
+        voucherId: (invVoucher as any)?.id ?? null,
+      },
       resolution: {
         type: asset.investigationType,
         resolution: data.resolution,
@@ -1760,6 +1819,7 @@ export class FixedAssetsService {
       transferDate: string;
     },
     userName?: string,
+    options?: { skipMovementDocument?: boolean },
   ) {
     const asset = await this.assetRepo.findOne({
       where: { id, companyId },
@@ -1780,6 +1840,9 @@ export class FixedAssetsService {
       : null;
     const newAreaName = targetArea?.name ?? 'N/D';
 
+    const preState = this.buildAssetSnapshot(asset);
+    let transferVoucher: any = null;
+
     let assetAccount: string;
     try {
       const acquisitionValue = Number(asset.acquisitionValue);
@@ -1791,7 +1854,7 @@ export class FixedAssetsService {
           MappingType.FIXED_ASSET_ACQUISITION,
         )) || '240';
 
-      await this.voucherService.createVoucherFromModule(
+          transferVoucher = await this.voucherService.createVoucherFromModule(
         companyId,
         'fixed-assets',
         String(asset.id),
@@ -1863,8 +1926,24 @@ export class FixedAssetsService {
       },
     });
 
+    if (!options?.skipMovementDocument) {
+      await this.recordMovementDocument(companyId, {
+        movementType: 'transfer',
+        detailType: null,
+        movementDate: data.transferDate,
+        reason: data.reason,
+        asset,
+        voucherId: (transferVoucher as any)?.id ?? null,
+        financeRefs: null,
+        snapshot: preState,
+      }, userName);
+    }
+
     return {
       asset,
+      movementRefs: {
+        voucherId: (transferVoucher as any)?.id ?? null,
+      },
       transfer: {
         companyId,
         areaId: data.targetAreaId ?? null,
@@ -2246,6 +2325,18 @@ export class FixedAssetsService {
     year: number,
     month: number,
   ) {
+        // La depreciación de un mes solo puede procesarse el último día de ese mes.
+    const today = new Date();
+    const isLastDayOfTargetMonth =
+      today.getFullYear() === year &&
+      today.getMonth() + 1 === month &&
+      today.getDate() === new Date(year, month, 0).getDate();
+    if (!isLastDayOfTargetMonth) {
+      const lastDay = new Date(year, month, 0).toISOString().split('T')[0];
+      throw new BadRequestException(
+        `La depreciación de ${month}/${year} solo puede procesarse el último día del mes (${lastDay}).`,
+      );
+    }
     const result = await this.calculateMonthlyDepreciation(companyId, year, month);
     const newRecords = result.records;
 
@@ -2392,6 +2483,62 @@ export class FixedAssetsService {
       totalDepreciation,
       voucher,
       fullyDepreciated,
+    };
+  }
+
+    /**
+   * Reporte de depreciación de un mes: detalle por activo + comprobante
+   * DEP-YYYY-MM generado (si el período fue procesado).
+   */
+  async getDepreciationReport(companyId: number, year: number, month: number) {
+    const records = await this.depreciationHistoryRepo.find({
+      where: { companyId, year, month, status: 'processed' },
+      relations: ['asset'],
+    });
+
+    const items = records
+      .map((r) => ({
+        assetId: r.assetId,
+        assetCode: r.asset?.assetCode ?? `#${r.assetId}`,
+        name: r.asset?.name ?? '',
+        groupNumber: r.asset?.groupNumber ?? null,
+        monthlyDepreciation: Number(r.monthlyDepreciation),
+        accumulatedDepreciation: Number(r.accumulatedDepreciation),
+        currentValue: Number(r.currentValue),
+        depreciationRate: Number(r.depreciationRate),
+        voucherReference: r.voucherReference,
+      }))
+      .sort((a, b) => a.assetCode.localeCompare(b.assetCode));
+
+    const totalDepreciation = items.reduce((s, i) => s + i.monthlyDepreciation, 0);
+
+    // Localizar el comprobante del período (reference = 'DEP-YYYY-MM')
+    const reference = `DEP-${year}-${String(month).padStart(2, '0')}`;
+    let voucher: any = null;
+    if (items.length > 0) {
+      const vouchers = await this.voucherService.findAllVouchers(companyId, {
+        sourceModule: 'fixed-assets',
+        search: reference,
+      });
+      const v = vouchers?.[0];
+      if (v) {
+        voucher = {
+          voucherNumber: v.voucherNumber,
+          date: v.date,
+          status: v.status,
+          reference: v.reference,
+        };
+      }
+    }
+
+    return {
+      year,
+      month,
+      processed: items.length > 0,
+      assetCount: items.length,
+      totalDepreciation,
+      voucher,
+      items,
     };
   }
 
@@ -2848,6 +2995,365 @@ export class FixedAssetsService {
     await this.annulDocument(companyId, id, 'Edición de documento', userName);
     return this.createDocument(companyId, data, userName);
   }
+
+  // ──────────────── DOCUMENTOS DE MOVIMIENTOS ────────────────
+
+  private buildAssetSnapshot(asset: FixedAsset): Record<string, any> {
+    return {
+      status: asset.status,
+      currentValue: Number(asset.currentValue),
+      accumulatedDepreciation: Number(asset.accumulatedDepreciation),
+      acquisitionValue: Number(asset.acquisitionValue),
+      areaId: asset.areaId ?? null,
+      costCenterId: asset.costCenterId ?? null,
+      responsiblePerson: asset.responsiblePerson ?? null,
+      employeeId: asset.employeeId ?? null,
+      disposalType: asset.disposalType ?? null,
+      disposalDate: asset.disposalDate ?? null,
+      disposalReason: asset.disposalReason ?? null,
+      investigationType: asset.investigationType ?? null,
+      investigationStatus: asset.investigationStatus ?? null,
+      investigationAmount: asset.investigationAmount ?? null,
+      investigationResolution: asset.investigationResolution ?? null,
+      investigationResolvedAt: asset.investigationResolvedAt ?? null,
+    };
+  }
+
+  private async createMovementDocumentHeader(
+    companyId: number,
+    params: {
+      movementType: 'disposal' | 'transfer' | 'investigation';
+      detailType?: string | null;
+      movementDate: string;
+      reason?: string | null;
+      comment?: string | null;
+      totalAmount?: number;
+    },
+    userName?: string,
+  ) {
+    const docNumber = await this.sequenceService.nextFormatted(
+      companyId, 'fixed-asset-movement-document', 'MVD',
+    );
+    return this.movementDocRepo.save(
+      this.movementDocRepo.create({
+        companyId,
+        documentNumber: docNumber,
+        movementType: params.movementType,
+        detailType: params.detailType ?? null,
+        movementDate: params.movementDate,
+        reason: params.reason ?? null,
+        comment: params.comment ?? null,
+        totalAmount: params.totalAmount ?? 0,
+        status: 'active',
+        createdBy: userName || 'Sistema',
+      }),
+    );
+  }
+
+  private async addMovementDocumentItem(
+    companyId: number,
+    documentId: number,
+    params: {
+      assetId: number;
+      assetCode: string;
+      assetName: string;
+      snapshot: Record<string, any>;
+      voucherId?: string | null;
+      financeRefs?: Record<string, any> | null;
+    },
+  ) {
+    return this.movementDocItemRepo.save(
+      this.movementDocItemRepo.create({
+        documentId,
+        assetId: params.assetId,
+        assetCode: params.assetCode,
+        assetName: params.assetName,
+        snapshot: params.snapshot,
+        voucherId: params.voucherId ?? null,
+        financeRefs: params.financeRefs ?? null,
+      }),
+    );
+  }
+
+  /** Auto-registro de documento para operaciones de un solo activo. */
+  private async recordMovementDocument(
+    companyId: number,
+    params: {
+      movementType: 'disposal' | 'transfer' | 'investigation';
+      detailType?: string | null;
+      movementDate: string;
+      reason?: string | null;
+      comment?: string | null;
+      asset: FixedAsset;
+      voucherId?: string | null;
+      financeRefs?: Record<string, any> | null;
+      snapshot: Record<string, any>;
+    },
+    userName?: string,
+  ) {
+    const doc = await this.createMovementDocumentHeader(companyId, {
+      movementType: params.movementType,
+      detailType: params.detailType ?? null,
+      movementDate: params.movementDate,
+      reason: params.reason ?? null,
+      comment: params.comment ?? null,
+      totalAmount: Number(params.asset.currentValue ?? 0),
+    }, userName);
+    await this.addMovementDocumentItem(companyId, doc.id, {
+      assetId: params.asset.id,
+      assetCode: params.asset.assetCode,
+      assetName: params.asset.name,
+      snapshot: params.snapshot,
+      voucherId: params.voucherId ?? null,
+      financeRefs: params.financeRefs ?? null,
+    });
+    return doc;
+  }
+
+  async createDisposalDocument(companyId: number, data: CreateDisposalDocumentDto, userName?: string) {
+    const assetIds = data.items.map((i) => i.assetId);
+    const assets = await this.assetRepo.find({ where: { id: In(assetIds), companyId } });
+    if (assets.length !== assetIds.length) {
+      throw new BadRequestException('Uno o más activos no existen');
+    }
+    const disposed = assets.filter((a) => a.status === 'disposed');
+    if (disposed.length > 0) {
+      throw new BadRequestException(`El activo ${disposed[0].assetCode} ya fue dado de baja`);
+    }
+    const byId = new Map(assets.map((a) => [a.id, a]));
+    const totalAmount = assets.reduce((s, a) => s + Number(a.currentValue), 0);
+    const movementDate = data.disposalDate || new Date().toISOString().split('T')[0];
+
+    const doc = await this.createMovementDocumentHeader(companyId, {
+      movementType: 'disposal',
+      detailType: data.disposalType,
+      movementDate,
+      reason: data.reason,
+      comment: data.comment ?? null,
+      totalAmount,
+    }, userName);
+
+    const results: any[] = [];
+    for (const item of data.items) {
+      const asset = byId.get(item.assetId)!;
+      const preState = this.buildAssetSnapshot(asset);
+      const result: any = await this.disposeAsset(companyId, item.assetId, {
+        reason: data.reason,
+        disposalType: data.disposalType,
+        disposalDate: data.disposalDate,
+        bankAccountId: item.bankAccountId,
+        saleAmount: item.saleAmount,
+        assetAccountCode: item.assetAccountCode,
+        counterpartAccountCode: item.counterpartAccountCode,
+        proceedsAccountCode: item.proceedsAccountCode,
+      }, userName, { skipMovementDocument: true });
+
+      await this.addMovementDocumentItem(companyId, doc.id, {
+        assetId: item.assetId,
+        assetCode: asset.assetCode,
+        assetName: asset.name,
+        snapshot: preState,
+        voucherId: result.movementRefs?.voucherId ?? null,
+        financeRefs: result.movementRefs?.financeRefs ?? null,
+      });
+      results.push(result);
+    }
+
+    await this.auditService.log({
+      companyId, userName: userName || 'Sistema',
+      action: AuditAction.CREATE, resource: AuditResource.FIXED_ASSET,
+      resourceId: String(doc.id), resourceName: doc.documentNumber,
+      newValues: { movementType: 'disposal', detailType: data.disposalType, assets: results.length },
+    });
+    return { document: doc, results };
+  }
+
+  async createTransferDocument(companyId: number, data: CreateTransferDocumentDto, userName?: string) {
+    const uniqueIds = [...new Set(data.assetIds)];
+    const assets = await this.assetRepo.find({ where: { id: In(uniqueIds), companyId } });
+    if (assets.length !== uniqueIds.length) {
+      throw new BadRequestException('Uno o más activos no existen');
+    }
+    const disposed = assets.filter((a) => a.status === 'disposed');
+    if (disposed.length > 0) {
+      throw new BadRequestException(`El activo ${disposed[0].assetCode} ya fue dado de baja`);
+    }
+    const totalAmount = assets.reduce((s, a) => s + Number(a.acquisitionValue), 0);
+
+    const doc = await this.createMovementDocumentHeader(companyId, {
+      movementType: 'transfer',
+      movementDate: data.transferDate,
+      reason: data.reason,
+      comment: data.comment ?? null,
+      totalAmount,
+    }, userName);
+
+    const results: any[] = [];
+    for (const asset of assets) {
+      const preState = this.buildAssetSnapshot(asset);
+      const result: any = await this.transferAsset(companyId, asset.id, {
+        targetAreaId: data.targetAreaId,
+        targetCostCenterId: data.targetCostCenterId,
+        reason: data.reason,
+        transferDate: data.transferDate,
+      }, userName, { skipMovementDocument: true });
+
+      await this.addMovementDocumentItem(companyId, doc.id, {
+        assetId: asset.id,
+        assetCode: asset.assetCode,
+        assetName: asset.name,
+        snapshot: preState,
+        voucherId: result.movementRefs?.voucherId ?? null,
+        financeRefs: null,
+      });
+      results.push(result);
+    }
+
+    await this.auditService.log({
+      companyId, userName: userName || 'Sistema',
+      action: AuditAction.CREATE, resource: AuditResource.FIXED_ASSET,
+      resourceId: String(doc.id), resourceName: doc.documentNumber,
+      newValues: { movementType: 'transfer', assets: results.length },
+    });
+    return { document: doc, results };
+  }
+
+  async findMovementDocuments(companyId: number, movementType?: string, status?: string) {
+    const where: any = { companyId };
+    if (movementType) where.movementType = movementType;
+    if (status) where.status = status;
+    const documents = await this.movementDocRepo.find({
+      where,
+      relations: ['items'],
+      order: { createdAt: 'DESC' },
+    });
+    return { documents };
+  }
+
+  async findMovementDocument(companyId: number, id: number) {
+    const document = await this.movementDocRepo.findOne({
+      where: { id, companyId },
+      relations: ['items'],
+    });
+    if (!document) {
+      throw new NotFoundException(`Documento de movimiento #${id} no encontrado`);
+    }
+    return { document };
+  }
+
+  /**
+   * Anulación con reversión completa: cancela los comprobantes, revierte
+   * los efectos financieros (CxC, transacción bancaria, ajuste de CxP) y
+   * restaura cada activo desde el snapshot guardado en el documento.
+   */
+  async annulMovementDocument(companyId: number, id: number, reason: string | undefined, userName?: string) {
+    const document = await this.movementDocRepo.findOne({
+      where: { id, companyId },
+      relations: ['items'],
+    });
+    if (!document) throw new NotFoundException(`Documento de movimiento #${id} no encontrado`);
+    if (document.status === 'annulled') {
+      throw new BadRequestException(`El documento ${document.documentNumber} ya está anulado`);
+    }
+    if (!document.items?.length) {
+      throw new BadRequestException('El documento no tiene activos asociados');
+    }
+
+    for (const item of document.items) {
+      const asset = await this.assetRepo.findOneBy({ id: item.assetId, companyId });
+      if (!asset) throw new NotFoundException(`Activo #${item.assetId} no encontrado`);
+      if (document.movementType === 'disposal' && asset.status !== 'disposed') {
+        throw new BadRequestException(
+          `No se puede anular: el activo ${asset.assetCode} ya no está en estado de baja`,
+        );
+      }
+      if (document.movementType === 'transfer' && asset.status !== 'transferred') {
+        throw new BadRequestException(
+          `No se puede anular: el activo ${asset.assetCode} ya no está en estado de traspasado`,
+        );
+      }
+    }
+
+    for (const item of document.items) {
+      const refs = item.financeRefs || {};
+
+      for (const rid of [refs.receivableId, refs.saleReceivableId, refs.devolutionReceivableId]) {
+        if (rid) {
+          try {
+            await this.financeService.annulReceivable(companyId, rid);
+          } catch (error) {
+            this.logger.error(`Error anulando CxC ${rid}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
+      if (refs.bankTransactionId) {
+        try {
+          await this.financeService.cancelBankTransaction(companyId, refs.bankTransactionId);
+        } catch (error) {
+          this.logger.error(`Error cancelando transacción bancaria ${refs.bankTransactionId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (refs.payableRestore?.payableId) {
+        try {
+          await this.financeService.updatePayable(companyId, refs.payableRestore.payableId, {
+            balanceAmount: refs.payableRestore.previousBalanceAmount,
+            status: refs.payableRestore.previousStatus || 'pending',
+          });
+        } catch (error) {
+          this.logger.error(`Error restaurando CxP ${refs.payableRestore.payableId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
+      if (item.voucherId) {
+        await this.voucherService.updateVoucherStatus(companyId, item.voucherId, 'cancelled');
+      }
+
+      const snap = item.snapshot || {};
+      const asset = await this.assetRepo.findOneBy({ id: item.assetId, companyId });
+      if (asset) {
+        asset.status = snap.status ?? 'active';
+        asset.currentValue = snap.currentValue ?? asset.currentValue;
+        asset.accumulatedDepreciation = snap.accumulatedDepreciation ?? asset.accumulatedDepreciation;
+        asset.areaId = snap.areaId ?? null;
+        asset.costCenterId = snap.costCenterId ?? null;
+        asset.responsiblePerson = snap.responsiblePerson ?? null;
+        asset.employeeId = snap.employeeId ?? null;
+        asset.disposalType = snap.disposalType ?? null;
+        asset.disposalDate = snap.disposalDate ?? null;
+        asset.disposalReason = snap.disposalReason ?? null;
+        asset.investigationType = snap.investigationType ?? null;
+        asset.investigationStatus = snap.investigationStatus ?? null;
+        asset.investigationAmount = snap.investigationAmount ?? null;
+        asset.investigationResolution = snap.investigationResolution ?? null;
+        asset.investigationResolvedAt = snap.investigationResolvedAt ?? null;
+        await this.assetRepo.save(asset);
+        const invStatus =
+          asset.status === 'disposed' ? 'disposed'
+          : asset.status === 'transferred' ? 'transferred'
+          : asset.status === 'fully_depreciated' ? 'fully_depreciated'
+          : 'active';
+        await this.upsertFixedAssetInventory(asset, invStatus as any);
+      }
+    }
+
+    document.status = 'annulled';
+    document.annulledAt = new Date();
+    document.annulmentReason = reason || null;
+    await this.movementDocRepo.save(document);
+
+    await this.auditService.log({
+      companyId,
+      userName: userName || 'Sistema',
+      action: AuditAction.UPDATE,
+      resource: AuditResource.FIXED_ASSET,
+      resourceId: String(document.id),
+      resourceName: document.documentNumber,
+      newValues: { status: 'annulled', reason },
+    });
+
+    return { annulled: true, documentNumber: document.documentNumber };
+  }
+
 
   // ──────────────── MÉTODOS AUXILIARES ────────────────
 

@@ -409,3 +409,81 @@ export class CreateAssetDocumentDto {
   @Type(() => AssetDocumentItemDto)
   items: AssetDocumentItemDto[];
 }
+
+export class MovementDocumentDisposalItemDto {
+  @IsInt({ message: 'El ID del activo debe ser un entero' })
+  assetId: number;
+
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  saleAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
+
+  @IsOptional()
+  @IsString()
+  proceedsAccountCode?: string;
+
+  @IsOptional()
+  @IsString()
+  assetAccountCode?: string;
+
+  @IsOptional()
+  @IsString()
+  counterpartAccountCode?: string;
+}
+
+export class CreateDisposalDocumentDto {
+  @IsIn(
+    ['faltante', 'deterioro', 'venta', 'devolucion_compra', 'obsolescencia', 'rotura', 'donacion'],
+    { message: 'Concepto de baja inválido' },
+  )
+  disposalType:
+    | 'faltante' | 'deterioro' | 'venta'
+    | 'devolucion_compra' | 'obsolescencia' | 'rotura' | 'donacion';
+
+  @IsString()
+  @IsNotEmpty({ message: 'El motivo de baja es obligatorio' })
+  reason: string;
+
+  @IsOptional()
+  @IsDateString()
+  disposalDate?: string;
+
+  @IsOptional()
+  @IsString()
+  comment?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => MovementDocumentDisposalItemDto)
+  items: MovementDocumentDisposalItemDto[];
+}
+
+export class CreateTransferDocumentDto {
+  @IsArray()
+  @IsInt({ each: true, message: 'Cada activo debe identificarse por su ID numérico' })
+  assetIds: number[];
+
+  @IsOptional()
+  @IsInt()
+  targetAreaId?: number;
+
+  @IsOptional()
+  @IsString()
+  targetCostCenterId?: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'El motivo de transferencia es obligatorio' })
+  reason: string;
+
+  @IsDateString()
+  transferDate: string;
+
+  @IsOptional()
+  @IsString()
+  comment?: string;
+}

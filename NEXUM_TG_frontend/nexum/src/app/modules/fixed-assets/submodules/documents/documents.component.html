@@ -1,0 +1,459 @@
+<div class="p-6 space-y-5">
+
+  @if (toast()) {
+    <div class="fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border"
+         [class.bg-green-50]="toast()!.type === 'success'"
+         [class.text-green-800]="toast()!.type === 'success'"
+         [class.border-green-200]="toast()!.type === 'success'"
+         [class.bg-red-50]="toast()!.type === 'error'"
+         [class.text-red-800]="toast()!.type === 'error'"
+         [class.border-red-200]="toast()!.type === 'error'"
+         [class.bg-blue-50]="toast()!.type === 'info'"
+         [class.text-blue-800]="toast()!.type === 'info'"
+         [class.border-blue-200]="toast()!.type === 'info'">
+      {{ toast()!.message }}
+    </div>
+  }
+
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Documentos de Activos Fijos</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Altas, bajas, traspasos e investigaciones de activos fijos</p>
+    </div>
+  </div>
+
+  <!-- Pestañas -->
+  <div class="flex gap-1 border-b border-slate-200 dark:border-slate-700">
+    @for (tab of tabs; track tab.value) {
+      <button (click)="setTab(tab.value)"
+              class="px-4 py-2 text-sm font-medium rounded-t-lg transition-colors -mb-px border-b-2"
+              [class.border-blue-600]="activeTab() === tab.value"
+              [class.text-blue-600]="activeTab() === tab.value"
+              [class.dark:text-blue-400]="activeTab() === tab.value"
+              [class.border-transparent]="activeTab() !== tab.value"
+              [class.text-slate-500]="activeTab() !== tab.value"
+              [class.dark:text-slate-400]="activeTab() !== tab.value"
+              [class.hover:text-slate-700]="activeTab() !== tab.value">
+        {{ tab.label }}
+      </button>
+    }
+  </div>
+
+  <!-- ════════════ ALTAS ════════════ -->
+  @if (activeTab() === 'altas') {
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+      @if (isLoading()) {
+        <app-loading message="Cargando documentos..." color="blue" />
+      } @else if (documents().length === 0) {
+        <p class="text-sm text-slate-500 dark:text-slate-400 text-center py-10">No hay documentos de activos fijos registrados.</p>
+      } @else {
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">N° Documento</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Concepto</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Proveedor</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Ref.</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Total</th>
+                <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+                <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Acciones</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+              @for (doc of documents(); track doc.id) {
+                <tr [class.opacity-50]="doc.status === 'annulled'">
+                  <td class="px-3 py-2 font-mono font-semibold">{{ doc.documentNumber }}</td>
+                  <td class="px-3 py-2">{{ getAcquisitionConceptLabel($any(doc.acquisitionType)) }}</td>
+                  <td class="px-3 py-2">{{ doc.supplierName || '—' }}</td>
+                  <td class="px-3 py-2">{{ doc.documentRef || '—' }}</td>
+                  <td class="px-3 py-2 text-right">{{ doc.totalAmount | number:'1.2-2' }} {{ doc.currency }}</td>
+                  <td class="px-3 py-2 text-center">
+                    <span class="px-2 py-0.5 text-xs rounded-full"
+                          [class.bg-green-100]="doc.status === 'active'"
+                          [class.text-green-700]="doc.status === 'active'"
+                          [class.bg-red-100]="doc.status === 'annulled'"
+                          [class.text-red-700]="doc.status === 'annulled'">
+                      {{ doc.status === 'active' ? 'Activo' : 'Anulado' }}
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 text-center">
+                    @if (doc.status === 'active') {
+                      <button (click)="editDocument(doc)" class="text-blue-600 hover:text-blue-800 text-xs font-medium mr-2">Editar</button>
+                      <button (click)="annulDocument(doc)" class="text-red-600 hover:text-red-800 text-xs font-medium">Anular</button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- ════════════ BAJAS / INTERNOS / INVESTIGACIONES ════════════ -->
+  @if (activeTab() !== 'altas') {
+    <div class="flex items-center justify-between gap-3">
+      <p class="text-sm text-slate-500 dark:text-slate-400">
+        @if (activeTab() === 'investigaciones') {
+          Los documentos de investigación se generan automáticamente al resolver faltantes y sobrantes desde la pantalla de Activos Fijos.
+        } @else {
+          Cada documento puede agrupar varios activos. La anulación revierte por completo la operación: restaura los activos, cancela los comprobantes y revierte la CxC/CxP y transacciones bancarias.
+        }
+      </p>
+      @if (activeTab() === 'bajas') {
+        <button (click)="openDisposalDocForm()"
+                class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors whitespace-nowrap">
+          + Nuevo documento de baja
+        </button>
+      }
+      @if (activeTab() === 'internos') {
+        <button (click)="openTransferDocForm()"
+                class="px-4 py-2 text-sm font-medium text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition-colors whitespace-nowrap">
+          + Nuevo traspaso
+        </button>
+      }
+    </div>
+
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+      @if (movementLoading()) {
+        <app-loading message="Cargando documentos..." color="blue" />
+      } @else if (movementDocuments().length === 0) {
+        <p class="text-sm text-slate-500 dark:text-slate-400 text-center py-10">No hay documentos registrados en esta categoría.</p>
+      } @else {
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">N° Documento</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Fecha</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Tipo</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Detalle</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Motivo</th>
+                <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Activos</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Total</th>
+                <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+                <th class="text-center px-3 py-2 font-semibold text-slate-600 dark:text-slate-400">Acciones</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+              @for (doc of movementDocuments(); track doc.id) {
+                <tr [class.opacity-50]="doc.status === 'annulled'">
+                  <td class="px-3 py-2 font-mono font-semibold">{{ doc.documentNumber }}</td>
+                  <td class="px-3 py-2">{{ doc.movementDate | date:'dd/MM/yyyy' }}</td>
+                  <td class="px-3 py-2">{{ getMovementTypeLabel(doc.movementType) }}</td>
+                  <td class="px-3 py-2">{{ getDetailTypeLabel(doc) }}</td>
+                  <td class="px-3 py-2 max-w-[220px] truncate" [title]="doc.reason || ''">{{ doc.reason || '—' }}</td>
+                  <td class="px-3 py-2 text-center">{{ doc.items?.length || 0 }}</td>
+                  <td class="px-3 py-2 text-right">{{ doc.totalAmount | number:'1.2-2' }}</td>
+                  <td class="px-3 py-2 text-center">
+                    <span class="px-2 py-0.5 text-xs rounded-full"
+                          [class.bg-green-100]="doc.status === 'active'"
+                          [class.text-green-700]="doc.status === 'active'"
+                          [class.bg-red-100]="doc.status === 'annulled'"
+                          [class.text-red-700]="doc.status === 'annulled'">
+                      {{ doc.status === 'active' ? 'Activo' : 'Anulado' }}
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 text-center whitespace-nowrap">
+                    <button (click)="viewMovementDoc(doc)" class="text-blue-600 hover:text-blue-800 text-xs font-medium mr-2">Ver</button>
+                    @if (doc.status === 'active') {
+                      <button (click)="askAnnulMovementDoc(doc)" class="text-red-600 hover:text-red-800 text-xs font-medium">Anular</button>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- ════════════ FORMULARIO DOCUMENTO DE BAJA (multi-activo) ════════════ -->
+  <app-modal
+    [isOpen]="showDisposalDocForm()"
+    title="Nuevo documento de baja"
+    confirmText="Registrar baja"
+    iconEmoji="📤"
+    iconBgClass="bg-red-50"
+    confirmButtonClass="bg-red-600 hover:bg-red-700"
+    maxWidthClass="max-w-4xl"
+    (closeEvent)="showDisposalDocForm.set(false)"
+    (confirmEvent)="submitDisposalDoc()">
+    <div class="space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Concepto de baja *</label>
+          <select [(ngModel)]="disposalDoc.disposalType"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            @for (t of disposalTypes; track t.value) {
+              <option [value]="t.value">{{ t.label }}</option>
+            }
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha de baja *</label>
+          <input [(ngModel)]="disposalDoc.disposalDate" type="date"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Motivo *</label>
+          <input [(ngModel)]="disposalDoc.reason"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                 placeholder="Motivo de la baja">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Comentario</label>
+        <input [(ngModel)]="disposalDoc.comment"
+               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+               placeholder="Observaciones del documento">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-2">
+          Activos a dar de baja ({{ selectedAssetIds().length }} seleccionados) *
+        </label>
+        <input [(ngModel)]="assetSearch" (ngModelChange)="assetSearch.set($event)"
+               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mb-2"
+               placeholder="Buscar por código o nombre...">
+        <div class="border border-slate-200 rounded-lg max-h-64 overflow-y-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 sticky top-0">
+              <tr>
+                <th class="px-3 py-2 w-8">
+                  <input type="checkbox" [checked]="allFilteredSelected()" (change)="toggleAllFiltered($any($event.target).checked)">
+                </th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600">Código</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600">Nombre</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600">Área</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600">Valor neto</th>
+                @if (disposalDoc.disposalType === 'venta') {
+                  <th class="text-right px-3 py-2 font-semibold text-slate-600">Importe venta</th>
+                }
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              @for (a of filteredAssets(); track a.id) {
+                <tr>
+                  <td class="px-3 py-2 text-center">
+                    <input type="checkbox" [checked]="isAssetSelected(+a.id)" (change)="toggleAsset(+a.id, $any($event.target).checked)">
+                  </td>
+                  <td class="px-3 py-2 font-mono">{{ a.assetCode }}</td>
+                  <td class="px-3 py-2">{{ a.name }}</td>
+                  <td class="px-3 py-2 text-slate-500">{{ a.area?.name || '—' }}</td>
+                  <td class="px-3 py-2 text-right">{{ a.currentValue | number:'1.2-2' }}</td>
+                  @if (disposalDoc.disposalType === 'venta') {
+                    <td class="px-3 py-2 text-right">
+                      <input type="number" min="0" step="0.01"
+                             [(ngModel)]="disposalDoc.saleAmounts[+a.id]"
+                             [placeholder]="a.currentValue | number:'1.2-2'"
+                             class="w-28 border border-slate-300 rounded px-2 py-1 text-sm text-right">
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (filteredAssets().length === 0) {
+          <p class="text-sm text-slate-500 text-center py-4">No hay activos vigentes disponibles.</p>
+        }
+      </div>
+    </div>
+  </app-modal>
+
+  <!-- ════════════ FORMULARIO TRASPASO (multi-activo) ════════════ -->
+  <app-modal
+    [isOpen]="showTransferDocForm()"
+    title="Nuevo documento de traspaso"
+    confirmText="Registrar traspaso"
+    iconEmoji="🔁"
+    iconBgClass="bg-purple-50"
+    confirmButtonClass="bg-purple-600 hover:bg-purple-700"
+    maxWidthClass="max-w-4xl"
+    (closeEvent)="showTransferDocForm.set(false)"
+    (confirmEvent)="submitTransferDoc()">
+    <div class="space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Área destino</label>
+          <select [(ngModel)]="transferDoc.targetAreaId"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <option [ngValue]="null">Sin cambio de área</option>
+            @for (area of areas(); track area.id) {
+              <option [ngValue]="area.id">{{ area.name }}</option>
+            }
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Centro de costo destino</label>
+          <select [(ngModel)]="transferDoc.targetCostCenterId"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <option value="">Sin cambio de centro de costo</option>
+            @for (cc of costCenters(); track cc.id) {
+              <option [value]="cc.id">{{ cc.code }} — {{ cc.name }}</option>
+            }
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha del traspaso *</label>
+          <input [(ngModel)]="transferDoc.transferDate" type="date"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Motivo *</label>
+          <input [(ngModel)]="transferDoc.reason"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                 placeholder="Motivo del traspaso">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Comentario</label>
+        <input [(ngModel)]="transferDoc.comment"
+               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+               placeholder="Observaciones del documento">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-2">
+          Activos a traspasar ({{ selectedAssetIds().length }} seleccionados) *
+        </label>
+        <input [(ngModel)]="assetSearch" (ngModelChange)="assetSearch.set($event)"
+               class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mb-2"
+               placeholder="Buscar por código o nombre...">
+        <div class="border border-slate-200 rounded-lg max-h-64 overflow-y-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-slate-50 sticky top-0">
+              <tr>
+                <th class="px-3 py-2 w-8">
+                  <input type="checkbox" [checked]="allFilteredSelected()" (change)="toggleAllFiltered($any($event.target).checked)">
+                </th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600">Código</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600">Nombre</th>
+                <th class="text-left px-3 py-2 font-semibold text-slate-600">Área actual</th>
+                <th class="text-right px-3 py-2 font-semibold text-slate-600">Valor adquisición</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              @for (a of filteredAssets(); track a.id) {
+                <tr>
+                  <td class="px-3 py-2 text-center">
+                    <input type="checkbox" [checked]="isAssetSelected(+a.id)" (change)="toggleAsset(+a.id, $any($event.target).checked)">
+                  </td>
+                  <td class="px-3 py-2 font-mono">{{ a.assetCode }}</td>
+                  <td class="px-3 py-2">{{ a.name }}</td>
+                  <td class="px-3 py-2 text-slate-500">{{ a.area?.name || '—' }}</td>
+                  <td class="px-3 py-2 text-right">{{ a.acquisitionValue | number:'1.2-2' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (filteredAssets().length === 0) {
+          <p class="text-sm text-slate-500 text-center py-4">No hay activos vigentes disponibles.</p>
+        }
+      </div>
+    </div>
+  </app-modal>
+
+  <!-- ════════════ DETALLE DE DOCUMENTO DE MOVIMIENTO ════════════ -->
+   <app-modal
+    [isOpen]="showDocDetail()"
+    [title]="'Documento ' + (selectedMovementDoc()?.documentNumber || '')"
+    iconEmoji="📄"
+    iconBgClass="bg-slate-100"
+    maxWidthClass="max-w-3xl"
+    [showConfirm]="false"
+    (closeEvent)="showDocDetail.set(false)">
+    @if (selectedMovementDoc(); as doc) {
+      <div class="space-y-4">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+          <div><p class="text-xs text-slate-500">Tipo</p><p class="font-medium">{{ getMovementTypeLabel(doc.movementType) }}</p></div>
+          <div><p class="text-xs text-slate-500">Fecha</p><p class="font-medium">{{ doc.movementDate | date:'dd/MM/yyyy' }}</p></div>
+          <div><p class="text-xs text-slate-500">Detalle</p><p class="font-medium">{{ getDetailTypeLabel(doc) }}</p></div>
+          <div><p class="text-xs text-slate-500">Total</p><p class="font-medium">{{ doc.totalAmount | number:'1.2-2' }}</p></div>
+        </div>
+        <div>
+          <p class="text-xs text-slate-500">Motivo</p>
+          <p class="text-sm">{{ doc.reason || '—' }}</p>
+        </div>
+        @if (doc.comment) {
+          <div>
+            <p class="text-xs text-slate-500">Comentario</p>
+            <p class="text-sm">{{ doc.comment }}</p>
+          </div>
+        }
+        <div>
+          <p class="text-xs font-semibold text-slate-600 mb-2">Activos del documento ({{ doc.items?.length || 0 }})</p>
+          <div class="border border-slate-200 rounded-lg max-h-72 overflow-y-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 sticky top-0">
+                <tr>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600">Código</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600">Activo</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600">Estado previo</th>
+                  <th class="text-left px-3 py-2 font-semibold text-slate-600">Comprobante</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                @for (item of doc.items || []; track item.id) {
+                  <tr>
+                    <td class="px-3 py-2 font-mono">{{ item.assetCode }}</td>
+                    <td class="px-3 py-2">{{ item.assetName }}</td>
+                    <td class="px-3 py-2 text-slate-500">
+                      {{ item.snapshot?.['status'] || '—' }}
+                      @if (item.snapshot?.['areaId']) { · área #{{ item.snapshot?.['areaId'] }} }
+                    </td>
+                    <td class="px-3 py-2 font-mono text-xs">{{ item.voucherId || '—' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    }
+  </app-modal>
+
+  <!-- ════════════ ANULAR DOCUMENTO DE MOVIMIENTO ════════════ -->
+  <app-modal
+    [isOpen]="annulTarget() !== null"
+    title="Anular documento de movimiento"
+    confirmText="Anular y revertir"
+    iconEmoji="⚠️"
+    iconBgClass="bg-red-50"
+    confirmButtonClass="bg-red-600 hover:bg-red-700"
+    maxWidthClass="max-w-lg"
+    (closeEvent)="annulTarget.set(null)"
+    (confirmEvent)="confirmAnnulMovementDoc()">
+    <div class="space-y-4">
+      <div class="bg-red-50 border border-red-200 rounded-lg p-3">
+        <p class="text-sm text-red-700">
+          Se revertirá por completo el documento <strong>{{ annulTarget()?.documentNumber }}</strong>:
+          los activos recuperan su estado anterior, se cancelan los comprobantes contables
+          y se revierten las CxC, CxP y transacciones bancarias generadas.
+        </p>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Motivo de la anulación</label>
+        <textarea [(ngModel)]="annulReason" rows="3"
+                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                  placeholder="Explique por qué se anula el documento..."></textarea>
+      </div>
+    </div>
+  </app-modal>
+
+  <!-- Formulario Documento de AFT (altas) -->
+  <app-asset-document-form
+    [isOpen]="showDocumentForm()"
+    [concept]="documentFormConcept()"
+    [documentId]="editingDocumentId()"
+    (closeEvent)="showDocumentForm.set(false)"
+    (savedEvent)="onDocumentSaved()">
+  </app-asset-document-form>
+</div>

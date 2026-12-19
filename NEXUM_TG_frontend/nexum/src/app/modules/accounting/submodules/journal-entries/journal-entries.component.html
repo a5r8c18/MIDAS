@@ -106,10 +106,7 @@
 
   <!-- Loading State -->
   @if (isLoading()) {
-    <div class="bg-white/80 backdrop-blur-sm rounded-xl border border-slate-200/50 p-12 text-center">
-      <div class="animate-spin w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full mx-auto"></div>
-      <p class="text-sm text-slate-500 mt-2">Cargando comprobantes...</p>
-    </div>
+    <app-loading message="Cargando comprobantes..." color="blue" />
   }
 
   <!-- Error State -->

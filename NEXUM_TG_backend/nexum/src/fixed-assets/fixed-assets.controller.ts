@@ -17,7 +17,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
 import { UserRole } from '../entities/user.entity';
 import { getCompanyId } from '../common/get-company-id';
-import { CreateFixedAssetDto, UpdateFixedAssetDto,CreateAssetDocumentDto, ProcessDepreciationDto, DisposeAssetDto, RevalueAssetDto, TransferAssetDto, CreateUpdateAreaDto, ResolveInvestigationDto, AddImprovementDto } from './dto/fixed-asset.dto';
+import { CreateFixedAssetDto, UpdateFixedAssetDto, CreateAssetDocumentDto, ProcessDepreciationDto, DisposeAssetDto, RevalueAssetDto, TransferAssetDto, CreateUpdateAreaDto, ResolveInvestigationDto, AddImprovementDto, CreateDisposalDocumentDto, CreateTransferDocumentDto } from './dto/fixed-asset.dto';
 import * as ExcelJS from 'exceljs';
 import { PDFDocument, rgb } from 'pdf-lib';
 
@@ -51,6 +51,19 @@ export class FixedAssetsController {
   getDepreciationCatalog(@Req() req: Request) {
     const companyId = getCompanyId(req);
     return this.fixedAssetsService.getDepreciationCatalog(companyId);
+  }
+
+    @Get('depreciation-report')
+  getDepreciationReport(
+    @Req() req: Request,
+    @Query('year') year?: string,
+    @Query('month') month?: string,
+  ) {
+    const companyId = getCompanyId(req);
+    const now = new Date();
+    const yearNum = year ? parseInt(year) : now.getFullYear();
+    const monthNum = month ? parseInt(month) : now.getMonth() + 1;
+    return this.fixedAssetsService.getDepreciationReport(companyId, yearNum, monthNum);
   }
 
   @Get('areas')
@@ -297,6 +310,47 @@ export class FixedAssetsController {
     const userName = (req as any).user?.name || 'System';
     return this.fixedAssetsService.annulDocument(companyId, parseInt(docId), body?.reason, userName);
   }
+
+   @Get('movement-documents')
+  getMovementDocuments(
+    @Req() req: Request,
+    @Query('type') type?: string,
+    @Query('status') status?: string,
+  ) {
+    const companyId = getCompanyId(req);
+    return this.fixedAssetsService.findMovementDocuments(companyId, type, status);
+  }
+
+  @Post('movement-documents/disposal')
+  createDisposalDocument(@Req() req: Request, @Body() body: CreateDisposalDocumentDto) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name || 'System';
+    return this.fixedAssetsService.createDisposalDocument(companyId, body, userName);
+  }
+
+  @Post('movement-documents/transfer')
+  createTransferDocument(@Req() req: Request, @Body() body: CreateTransferDocumentDto) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name || 'System';
+    return this.fixedAssetsService.createTransferDocument(companyId, body, userName);
+  }
+
+  @Get('movement-documents/:docId')
+  getMovementDocument(@Req() req: Request, @Param('docId') docId: string) {
+    const companyId = getCompanyId(req);
+    return this.fixedAssetsService.findMovementDocument(companyId, parseInt(docId));
+  }
+
+  @Post('movement-documents/:docId/annul')
+  annulMovementDocument(
+    @Req() req: Request,
+    @Param('docId') docId: string,
+    @Body() body: { reason?: string },
+  ) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name || 'System';
+    return this.fixedAssetsService.annulMovementDocument(companyId, parseInt(docId), body?.reason, userName);
+  } 
 
   @Get(':id')
   findOne(@Req() req: Request, @Param('id') id: string) {

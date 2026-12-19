@@ -1,6 +1,6 @@
 import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
+import { ReactiveFormsModule, FormBuilder,FormsModule, FormGroup, Validators } from '@angular/forms';
 import { Router, ActivatedRoute } from '@angular/router';
 import { ModalComponent } from '../../shared/components/modal/modal.component';
 import { CodeComboboxComponent } from '../../shared/components/code-combobox/code-combobox.component';
@@ -18,7 +18,6 @@ import {
   PendingInvestigation,
   ResolveInvestigationDto,
   AddImprovementDto,
-  AssetDocument,
   TransferAssetDto
 } from '../../core/services/fixed-assets.service';
 import { CompanyService } from '../../core/services/company.service';
@@ -30,12 +29,13 @@ import { ConfirmDialogService } from '../../core/services/confirm-dialog.service
 import { OfflineFirstService } from '../../core/offline/offline-first.service';
 import { NetworkStatusService } from '../../core/services/network-status.service';
 import { signal, computed } from '@angular/core';
+import { LoadingComponent } from '../../shared/components/loading/loading.component';
 import { AssetDocumentFormComponent } from './asset-document-form.component';
 
 @Component({
   selector: 'app-fixed-assets',
   standalone: true,
-imports: [CommonModule, ReactiveFormsModule, ModalComponent, CodeComboboxComponent, AssetDocumentFormComponent],
+imports: [CommonModule, ReactiveFormsModule,FormsModule, ModalComponent,LoadingComponent, CodeComboboxComponent, AssetDocumentFormComponent],
   templateUrl: './fixed-assets.component.html'
 })
 export class FixedAssetsComponent implements OnInit, OnDestroy {
@@ -65,8 +65,7 @@ export class FixedAssetsComponent implements OnInit, OnDestroy {
   showDocumentForm = signal(false);
   documentFormConcept = signal<AcquisitionConcept>('compra');
   editingDocumentId = signal<number | null>(null);
-  showDocumentsModal = signal(false);
-  documents = signal<AssetDocument[]>([]);
+
 
   view = signal<'assets' | 'areas'>('assets');
   showAreaModal = signal(false);
@@ -494,49 +493,12 @@ export class FixedAssetsComponent implements OnInit, OnDestroy {
     this.showDocumentForm.set(true);
   }
 
-  openDocumentsModal() {
-    this.closeMenus();
-    this.loadDocuments();
-    this.showDocumentsModal.set(true);
-  }
 
-  loadDocuments() {
-    this.fixedAssetsService.getAssetDocuments().subscribe({
-      next: (res) => this.documents.set(res.documents || []),
-      error: () => {},
-    });
-  }
-
-  editDocument(doc: AssetDocument) {
-    this.editingDocumentId.set(doc.id);
-    this.documentFormConcept.set(doc.acquisitionType as AcquisitionConcept);
-    this.showDocumentsModal.set(false);
-    this.showDocumentForm.set(true);
-  }
-
-  async annulDocument(doc: AssetDocument) {
-    const confirmed = await this.confirmDialog.confirm({
-      title: 'Anular documento de AFT',
-      message: `¿Anular el documento ${doc.documentNumber}? Se revertirá el comprobante, se anulará la CxP si existe y los activos quedarán como anulados en el historial. Solo es posible si no tienen depreciación procesada.`,
-      confirmText: 'Anular',
-      type: 'danger',
-    });
-    if (!confirmed) return;
-    try {
-      await this.fixedAssetsService.annulAssetDocument(doc.id).toPromise();
-      this.showToast(`Documento ${doc.documentNumber} anulado`, 'success');
-      this.loadDocuments();
-      await this.loadAll();
-    } catch (error) {
-      this.showToast(this.getErrorMessage(error, 'No se pudo anular el documento'), 'error');
-    }
-  }
 
   onDocumentSaved() {
     this.showDocumentForm.set(false);
     this.editingDocumentId.set(null);
     this.loadAll();
-    if (this.showDocumentsModal()) this.loadDocuments();
   }
 
   openEdit(asset: FixedAsset) {
@@ -1121,4 +1083,11 @@ export class FixedAssetsComponent implements OnInit, OnDestroy {
     this.toast.set({ message, type });
     setTimeout(() => this.toast.set(null), 4000);
   }
+
+  /** La depreciación solo se procesa el último día del mes en curso. */
+  get isLastDayOfMonth(): boolean {
+    const now = new Date();
+    return now.getDate() === new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  }
+
 }

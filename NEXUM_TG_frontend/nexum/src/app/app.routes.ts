@@ -232,6 +232,14 @@ export const routes: Routes = [
         path: 'billing/fixed-assets/reports',
         loadComponent: () => import('./modules/fixed-assets/submodules/reports/reports.component').then(m => m.FixedAssetsReportsComponent)
       },
+            {
+        path: 'billing/fixed-assets/reports/movements',
+        loadComponent: () => import('./modules/fixed-assets/submodules/documents/documents.component').then(m => m.FixedAssetsDocumentsComponent)
+      },
+      {
+        path: 'billing/fixed-assets/reports/depreciation',
+        loadComponent: () => import('./modules/fixed-assets/submodules/depreciation/depreciation.component').then(m => m.DepreciationReportComponent)
+      },
       // Accounting Module
       {
         path: 'accounting',
