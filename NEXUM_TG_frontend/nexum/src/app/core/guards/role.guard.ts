@@ -19,17 +19,8 @@ export class RoleGuard implements CanActivate {
       return false;
     }
 
-    // Superadmin, admin y facturador tienen acceso a facturación
-    if (currentUser.role === 'superadmin' || currentUser.role === 'admin' || currentUser.role === 'facturador') {
-      return true;
-    }
-
-    // El usuario contable puede abrir el documento de origen de un
-    // comprobante (p. ej. desde el Historial de cuentas), incluidas las
-    // facturas eliminadas, igual que el administrador.
-    if (currentUser.role === 'user' && route.queryParamMap.has('open')) {
-      return true;
-    }
+       // Todos los roles autenticados tienen acceso a facturación
+    return true;
 
     this.router.navigate(['/dashboard']);
     return false;
