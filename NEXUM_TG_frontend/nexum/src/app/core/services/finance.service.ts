@@ -287,4 +287,22 @@ export class FinanceService {
     params: { includeDrafts: includeDrafts ? 'true' : 'false' },
   });
 }
+
+  // ── Revaluación de moneda (cuenta 698) ──
+  getCurrencyRevaluations(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/finance/currency-revaluations`);
+  }
+
+  getCurrencyRevaluation(id: number): Observable<any> {
+    return this.http.get(`${this.apiUrl}/finance/currency-revaluations/${id}`);
+  }
+
+  runCurrencyRevaluation(data?: any): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/currency-revaluations/run`, data || {});
+  }
+
+  annulCurrencyRevaluation(id: number, reason?: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/finance/currency-revaluations/${id}/annul`, { reason });
+  }
+  
 }

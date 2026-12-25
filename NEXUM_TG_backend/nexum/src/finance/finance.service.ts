@@ -36,9 +36,10 @@ const RECEIVABLE_FIELDS = [
   'invoiceNumber', 'customerName', 'customerId', 'customerAddress',
   'customerPhone', 'customerEmail', 'customerNit', 'originalAmount',
   'dueDate', 'priority', 'creditLimit', 'availableCredit',
-  'collectionNotes', 'disputeReason', 'disputeDate',
+    'collectionNotes', 'disputeReason', 'disputeDate',
   // Solo CxC manual: tercero (cliente/trabajador) y cuenta de contrapartida.
-  'thirdPartyType', 'counterpartAccount', 'counterpartSubaccount', 'receivableSubaccount', 'createdBy',
+  'thirdPartyType', 'counterpartAccount', 'counterpartSubaccount', 'receivableSubaccount',
+  'currency', 'exchangeRate', 'createdBy',
 ] as const;
 
 const PAYABLE_FIELDS = [
@@ -478,6 +479,18 @@ export class FinanceService {
       throw new BadRequestException('El monto debe ser mayor que cero');
     }
 
+      const arCurrency = String(fields.currency || 'CUP').toUpperCase();
+    const arRate = arCurrency === 'USD' ? Number(fields.exchangeRate) || 0 : 1;
+    if (!['CUP', 'USD'].includes(arCurrency)) {
+      throw new BadRequestException('Moneda no soportada: use CUP o USD');
+    }
+    if (arCurrency === 'USD' && !(arRate > 1)) {
+      throw new BadRequestException('La tasa de cambio es obligatoria para CxC en USD');
+    }
+    const cupAmount = arCurrency === 'USD'
+      ? Math.round(Number(fields.originalAmount) * arRate * 100) / 100
+      : Number(fields.originalAmount);  
+
     const ar = this.arRepo.create({
       ...fields,
       ...(thirdPartyType ? { thirdPartyType } : {}),
@@ -529,7 +542,7 @@ export class FinanceService {
                 subaccountCode: receivableSubaccount, 
                 subaccountName: receivableSubaccountName 
               } : {}),
-              debit: amount,
+              debit: cupAmount,
               credit: 0,
               description: `Cuenta por cobrar ${saved.arNumber}`,
               reference,
@@ -540,7 +553,7 @@ export class FinanceService {
                 ? { subaccountCode: counterpartSubaccount, subaccountName: counterpartSubaccountName }
                 : {}),
               debit: 0,
-              credit: amount,
+              credit: cupAmount,
               description: `Contrapartida CxC ${saved.arNumber}`,
             },
           ],
@@ -574,8 +587,8 @@ export class FinanceService {
             transactionDate: new Date().toISOString().split('T')[0],
             transactionType: 'debit',
             amount,
-            currency: 'CUP',
-            exchangeRate: 1,
+            currency: arCurrency,
+            exchangeRate: arRate,
             description: `CxC ${saved.arNumber} - ${fields.customerName}`,
             referenceNumber: saved.arNumber,
             counterpartyName: fields.customerName,
@@ -2449,8 +2462,9 @@ export class FinanceService {
         { accountPayableId: ap.id, amount: a.amount },
         manager,
       );
-      counterpartAllocations.push({
+          counterpartAllocations.push({
         accountCode: ap.accountCode || undefined,
+        subaccountCode: ap.counterpartSubaccount || null,
         amount: a.amount,
         reference: ap.supplierNit || ap.supplierName,
       });
@@ -3632,8 +3646,9 @@ export class FinanceService {
         where: { id: a.accountPayableId, companyId },
       });
       if (!apAlloc) continue;
-      counterpartAllocations.push({
+          counterpartAllocations.push({
         accountCode: apAlloc.accountCode || undefined,
+        subaccountCode: apAlloc.counterpartSubaccount || null,
         amount: Number(a.amount),
         reference: apAlloc.supplierNit || apAlloc.supplierName,
       });
@@ -5105,12 +5120,15 @@ if (
             },
           ]
         : [
-            {
+                      {
               accountCode: debitAccountCode,
               debit: applied,
               credit: 0,
               description: `Liquidación CxP ${obligationLabel} con anticipo`,
               reference: counterpartReference,
+              ...(!isReceivableAdvance && ap?.counterpartSubaccount
+                ? { subaccountCode: ap.counterpartSubaccount }
+                : {}),
             },
             {
               accountCode: creditAccountCode,
@@ -5580,8 +5598,9 @@ private sameIdSet(a: string[], b: string[]): boolean {
         const ap = a.ap;
         counterpartAccount = ap.accountCode || counterpartAccount;
         counterpartReference = counterpartReference || ap.supplierNit || ap.supplierName;
-        counterpartAllocations.push({
+              counterpartAllocations.push({
           accountCode: ap.accountCode || undefined,
+          subaccountCode: ap.counterpartSubaccount || null,
           amount: a.amount,
           reference: ap.supplierNit || ap.supplierName,
         });
@@ -5928,7 +5947,7 @@ private sameIdSet(a: string[], b: string[]): boolean {
         extras?.counterpartAccount ||
         data.counterpartAccount ||
         (await this.accountMappingService.getAccountForMapping(companyId, MappingType.PURCHASE_ORDER)) ||
-        '410';
+        '405';
             if (extras?.counterpartAllocations?.length) {
         // Una línea de débito por grupo cuenta+subcuenta (multi-liquidación).
         const groups = new Map<string, { accountCode: string; subaccountCode?: string | null; subaccountName?: string | null; amount: number; reference?: string | null }>();

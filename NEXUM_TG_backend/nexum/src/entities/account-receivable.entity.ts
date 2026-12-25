@@ -44,6 +44,12 @@ export class AccountReceivable {
   @Column({ name: 'customer_nit', type: 'varchar', length: 20, nullable: true })
   customerNit: string | null;
 
+   @Column({ name: 'currency', type: 'varchar', length: 3, default: 'CUP' })
+  currency: string;
+
+  @Column({ name: 'exchange_rate', type: 'decimal', precision: 8, scale: 4, default: 1 })
+  exchangeRate: number; 
+
   /** Cliente o trabajador cuando la CxC se crea manualmente (sin factura). */
   @Column({ name: 'third_party_type', type: 'varchar', length: 10, nullable: true })
   thirdPartyType: 'customer' | 'worker' | null;

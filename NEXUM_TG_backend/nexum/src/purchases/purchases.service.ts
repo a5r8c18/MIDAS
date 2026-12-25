@@ -249,6 +249,16 @@ export class PurchasesService {
     const apCount = await apRepo.count({ where: { companyId } });
     const apNumber = `CP-${new Date().getFullYear()}-${String(apCount + 1).padStart(4, '0')}`;
     const baseDate = opts.invoiceDate || new Date().toISOString().split('T')[0];
+    
+    // ✅ FIX: prioriza la cuenta elegida en el formulario; solo cae al
+      // mapping si no vino (compras legadas / integraciones).
+      const payableAccount =
+        opts.payableAccountCode?.trim() ||
+        (await this.accountMappingService.getAccountForMapping(
+          companyId,
+          MappingType.PURCHASE_ORDER,
+        )) ||
+        '405';
 
     const saved = await apRepo.save(
       apRepo.create({
@@ -258,6 +268,8 @@ export class PurchasesService {
         supplierId: purchase.supplierId || null,
         supplierName: purchase.supplier,
         supplierNit: 'N/D',
+        accountCode: payableAccount,
+        counterpartSubaccount: payableAccount.includes('-') ? payableAccount : null,
         invoiceNumber: opts.invoiceNumber || null,
         invoiceDate: opts.invoiceDate || null,
         originalAmount: amount,
@@ -288,16 +300,6 @@ export class PurchasesService {
           companyId,
           MappingType.INVENTORY_TRANSIT,
         )) || '699';
-
-      // ✅ FIX: prioriza la cuenta elegida en el formulario; solo cae al
-      // mapping si no vino (compras legadas / integraciones).
-      const payableAccount =
-        opts.payableAccountCode?.trim() ||
-        (await this.accountMappingService.getAccountForMapping(
-          companyId,
-          MappingType.PURCHASE_ORDER,
-        )) ||
-        '405';
 
       await this.voucherService.createVoucherFromModule(
         companyId,
@@ -763,6 +765,14 @@ export class PurchasesService {
             },
             manager,
           );
+                  // Respaldar la cuenta en la CxP: los pagos y anticipos futuros
+          // deben debitar la misma cuenta que se acreditó en este voucher.
+          if (!existingAp.accountCode) {
+            existingAp.accountCode = creditAccount;
+            existingAp.counterpartSubaccount = creditAccount.includes('-')
+              ? creditAccount
+              : null;
+          }  
         }
 
         existingAp.invoiceNumber = data.invoiceNumber;

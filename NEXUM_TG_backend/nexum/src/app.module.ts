@@ -122,6 +122,8 @@ import { MonitoringMiddleware } from './monitoring/monitoring.middleware';
 import { DocumentSequence } from './entities/document-sequence.entity';
 import { FixedAssetMovementDocument } from './entities/fixed-asset-movement-document.entity';
 import { FixedAssetMovementDocumentItem } from './entities/fixed-asset-movement-document-item.entity';
+import { CurrencyRevaluation } from './entities/currency-revaluation.entity';
+import { CurrencyRevaluationItem } from './entities/currency-revaluation-item.entity';
 
 @Module({
   imports: [
@@ -152,6 +154,8 @@ import { FixedAssetMovementDocumentItem } from './entities/fixed-asset-movement-
           InvoiceItem,
           FixedAsset,
           FixedAssetArea,
+          CurrencyRevaluation,
+          CurrencyRevaluationItem,
           FixedAssetDocument,
           FixedAssetMovementDocument,
           FixedAssetMovementDocumentItem,

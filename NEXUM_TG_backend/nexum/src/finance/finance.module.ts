@@ -2,6 +2,11 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { FinanceService } from './finance.service';
+import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module';
+import { CurrencyRevaluation } from '../entities/currency-revaluation.entity';
+import { CurrencyRevaluationItem } from '../entities/currency-revaluation-item.entity';
+import { CurrencyRevaluationService } from './currency-revaluation.service';
+import { CurrencyRevaluationController } from './currency-revaluation.controller';
 import { FinanceController } from './finance.controller';
 import { AccountReceivable } from '../entities/account-receivable.entity';
 import { AccountPayable } from '../entities/account-payable.entity';
@@ -25,6 +30,8 @@ import { PaymentAllocation } from '../entities/payment-allocation.entity';
       AccountPayable,
       BankAccount,
       BankTransaction,
+      CurrencyRevaluation,
+      CurrencyRevaluationItem,
       Payment,
       PaymentAllocation,
       CashRegister,
@@ -34,10 +41,11 @@ import { PaymentAllocation } from '../entities/payment-allocation.entity';
       Customer,
     ]),
     AuthModule,
+    ExchangeRatesModule,
     forwardRef(() => AccountingModule),
   ],
-  controllers: [FinanceController],
-  providers: [FinanceService],
+  controllers: [FinanceController,CurrencyRevaluationController],
+  providers: [FinanceService, CurrencyRevaluationService],
   exports: [FinanceService],
 })
 export class FinanceModule {}

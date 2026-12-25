@@ -10,6 +10,7 @@ import { ModalComponent } from '../../../shared/components/modal/modal.component
 import { CustomerQuickCreateComponent } from '../../../shared/components/quick-create/customer-quick-create.component';
 import { AccountingService } from '../../../core/services/accounting.service';
 import { HrService, Employee } from '../../../core/services/hr.service';
+import { ExchangeRatesService } from '../../../core/services/exchange-rates.service';
 
 @Component({
   selector: 'app-receivables',
@@ -23,6 +24,7 @@ export class ReceivablesComponent implements OnInit, OnDestroy {
   private notificationService = inject(NotificationService);
   private hrService = inject(HrService);
   private accountingService = inject(AccountingService);
+  private exchangeRatesService = inject(ExchangeRatesService);  
   private route = inject(ActivatedRoute);
 
   items = signal<any[]>([]);
@@ -49,6 +51,7 @@ export class ReceivablesComponent implements OnInit, OnDestroy {
     customerName: '', customerId: '', originalAmount: 0, dueDate: '', description: '',
     receivableSubaccount: ''
   };
+  usdRate = signal<number | null>(null);  
   editReceivable: any = {};
   paymentData: any = {};
   bankAccounts = signal<any[]>([]);
@@ -233,7 +236,7 @@ onThirdPartyTypeChange(type: 'customer' | 'worker'): void {
          openCreate(): void {
     this.newReceivable = {
       customerName: '', customerId: '', originalAmount: 0, dueDate: '', description: '',
-      thirdPartyType: 'customer', counterpartAccount: '', counterpartSubaccount: '', receivableSubaccount: '',
+      thirdPartyType: 'customer', counterpartAccount: '', currency: 'CUP', exchangeRate: 1, counterpartSubaccount: '', receivableSubaccount: '',
     };
     this.customerQuery = '';
     this.workerQuery = '';
@@ -244,6 +247,7 @@ onThirdPartyTypeChange(type: 'customer' | 'worker'): void {
     this.receivableSubaccount.set('');
     this.formError.set('');
     this.isCreateOpen.set(true);
+    this.usdRate.set(null);
   }
 
   closeCreate(): void {
@@ -277,6 +281,23 @@ onThirdPartyTypeChange(type: 'customer' | 'worker'): void {
     this.newReceivable.customerNit = '';
     this.customerDrop.set(true);
   }
+
+   onCurrencyChange(): void {
+    if (this.newReceivable.currency === 'USD') {
+      this.exchangeRatesService.getUsdRates().subscribe({
+        next: (r) => {
+          this.usdRate.set(r.segmentoIII);
+          if (r.segmentoIII && !(Number(this.newReceivable.exchangeRate) > 1)) {
+            this.newReceivable.exchangeRate = r.segmentoIII;
+          }
+        },
+        error: () => this.showToast('No se pudo obtener la tasa del BCC', 'error'),
+      });
+    } else {
+      this.newReceivable.exchangeRate = 1;
+      this.usdRate.set(null);
+    }
+  } 
 
   selectCustomer(c: any): void {
     this.newReceivable.customerId = c.code;
@@ -330,8 +351,12 @@ onThirdPartyTypeChange(type: 'customer' | 'worker'): void {
       );
       return;
     }
-    if (!ar.originalAmount || Number(ar.originalAmount) <= 0) {
+      if (!ar.originalAmount || Number(ar.originalAmount) <= 0) {
       this.formError.set('El monto debe ser mayor que cero');
+      return;
+    }
+    if (ar.currency === 'USD' && !(Number(ar.exchangeRate) > 1)) {
+      this.formError.set('Indique la tasa de cambio para la CxC en USD');
       return;
     }
     if (!ar.dueDate) {

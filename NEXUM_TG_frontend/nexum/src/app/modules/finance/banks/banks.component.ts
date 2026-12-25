@@ -161,7 +161,7 @@ export class BanksComponent implements OnInit, OnDestroy {
   exchangeRate = computed(() => {
     const r = this.exchangeRateService.rates();
     if (!r) return null;
-    return this.companyTenantType() === 'non-state' ? r.segmentoIII : r.segmentoI;
+    return r.segmentoIII;
   });
 
   balanceInCup(bank: any): number | null {

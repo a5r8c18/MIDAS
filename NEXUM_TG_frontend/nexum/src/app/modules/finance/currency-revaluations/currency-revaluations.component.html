@@ -1,0 +1,166 @@
+<div class="p-6 space-y-5">
+
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Revaluación de Moneda</h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+        Ajuste de saldos en USD (bancos, CxC y CxP) contra la cuenta 698 — Ganancia o Pérdida no Realizada.
+        Se ejecuta automáticamente el último día de cada mes con la tasa Segmento III del BCC.
+      </p>
+    </div>
+    <button (click)="openRun()" class="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-sm">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+      Ejecutar revaluación
+    </button>
+  </div>
+
+  <!-- Filtro -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm border border-slate-200 dark:border-slate-700">
+    <select [(ngModel)]="statusFilter" class="border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+      <option value="">Todos los estados</option>
+      <option value="active">Activas</option>
+      <option value="annulled">Anuladas</option>
+    </select>
+  </div>
+
+  @if (hasError()) {
+    <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4 text-sm text-red-600 dark:text-red-400">
+      Error al cargar las revaluaciones
+    </div>
+  }
+
+  <!-- Tabla -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+    @if (isLoading()) {
+      <div class="flex items-center justify-center py-20 text-sm text-slate-500">Cargando...</div>
+    } @else {
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-900/50">
+            <tr>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Documento</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Fecha</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Tasa</th>
+              <th class="text-left px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Fuente</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Ganancia</th>
+              <th class="text-right px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Pérdida</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Estado</th>
+              <th class="text-center px-4 py-3 font-semibold text-slate-600 dark:text-slate-400">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            @for (d of filteredItems(); track d.id) {
+              <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                <td class="px-4 py-3 font-mono text-xs dark:text-slate-300">{{ d.documentNumber }}</td>
+                <td class="px-4 py-3 text-center dark:text-slate-300">{{ formatDate(d.revaluationDate) }}</td>
+                <td class="px-4 py-3 text-right dark:text-slate-300">{{ d.rateUsed }}</td>
+                <td class="px-4 py-3 dark:text-slate-300">{{ rateSourceLabel(d.rateSource) }}</td>
+                <td class="px-4 py-3 text-right text-green-600 dark:text-green-400">{{ formatCurrency(d.totalGain) }}</td>
+                <td class="px-4 py-3 text-right text-red-600 dark:text-red-400">{{ formatCurrency(d.totalLoss) }}</td>
+                <td class="px-4 py-3 text-center">
+                  <span [class]="getStatusClass(d.status)" class="px-2 py-1 rounded-full text-xs font-medium">{{ getStatusLabel(d.status) }}</span>
+                </td>
+                <td class="px-4 py-3 text-center">
+                  <div class="inline-flex items-center justify-center gap-2">
+                    <button (click)="openView(d)" title="Ver detalle" class="text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                    </button>
+                    @if (d.status === 'active') {
+                      <button (click)="annul(d)" title="Anular"
+                              class="text-red-600 hover:text-red-800 dark:text-red-400 p-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                      </button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400 text-sm">No hay revaluaciones registradas</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  <!-- Modal Ejecutar -->
+  @if (isRunOpen()) {
+    <app-modal [isOpen]="isRunOpen()" [title]="'Ejecutar revaluación de moneda'" [confirmText]="'Ejecutar'" (closeEvent)="closeRun()" (confirmEvent)="runRevaluation()" [confirmDisabled]="isRunning()">
+      <div class="space-y-3 text-sm">
+        @if (runError()) {
+          <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 text-sm text-red-600 dark:text-red-400">{{ runError() }}</div>
+        }
+        <p class="text-slate-600 dark:text-slate-300">
+          Se revaluarán todos los saldos pendientes en <strong>USD</strong> (cuentas bancarias, cuentas por cobrar y cuentas por pagar)
+          a la tasa <strong>Segmento III del BCC</strong> y se generará el comprobante contable contra la cuenta 698.
+        </p>
+        <p class="text-slate-500 dark:text-slate-400 text-xs">También puede ejecutarse automáticamente el último día de cada mes.</p>
+      </div>
+    </app-modal>
+  }
+
+  <!-- Modal Detalle -->
+  @if (isViewOpen()) {
+    <app-modal [isOpen]="isViewOpen()" [title]="'Detalle de revaluación'" [confirmText]="'Cerrar'" [showConfirm]="false" (closeEvent)="closeView()" (confirmEvent)="closeView()" maxWidthClass="max-w-4xl">
+      @if (!viewDoc()) {
+        <div class="flex justify-center py-8 text-sm text-slate-500">Cargando detalle...</div>
+      } @else {
+        <div class="space-y-4 text-sm">
+          <div class="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <p><span class="font-medium">Documento:</span><br>{{ viewDoc().documentNumber }}</p>
+            <p><span class="font-medium">Fecha:</span><br>{{ formatDate(viewDoc().revaluationDate) }}</p>
+            <p><span class="font-medium">Tasa:</span><br>{{ viewDoc().rateUsed }} ({{ rateSourceLabel(viewDoc().rateSource) }})</p>
+            <p><span class="font-medium">Estado:</span><br>{{ getStatusLabel(viewDoc().status) }}</p>
+            <p><span class="font-medium">Ganancia:</span><br><span class="text-green-600 font-semibold">{{ formatCurrency(viewDoc().totalGain) }}</span></p>
+            <p><span class="font-medium">Pérdida:</span><br><span class="text-red-600 font-semibold">{{ formatCurrency(viewDoc().totalLoss) }}</span></p>
+            <p class="col-span-2"><span class="font-medium">Comprobante:</span><br>{{ viewDoc().voucherId || '-' }}</p>
+          </div>
+
+          @if (viewDoc().items?.length) {
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs">
+                <thead class="border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                  <tr>
+                    <th class="text-left px-2 py-1.5">Tipo</th>
+                    <th class="text-left px-2 py-1.5">Descripción</th>
+                    <th class="text-left px-2 py-1.5">Cuenta</th>
+                    <th class="text-right px-2 py-1.5">Saldo USD</th>
+                    <th class="text-right px-2 py-1.5">Tasa base</th>
+                    <th class="text-right px-2 py-1.5">Tasa cierre</th>
+                    <th class="text-right px-2 py-1.5">Diferencia CUP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (it of viewDoc().items; track it.id) {
+                    <tr class="border-t border-slate-100 dark:border-slate-700/50">
+                      <td class="px-2 py-1.5">{{ itemTypeLabel(it.itemType) }}</td>
+                      <td class="px-2 py-1.5">{{ it.description }}</td>
+                      <td class="px-2 py-1.5 font-mono">{{ it.subaccountCode || it.accountCode || '-' }}</td>
+                      <td class="px-2 py-1.5 text-right">{{ it.foreignBalance }}</td>
+                      <td class="px-2 py-1.5 text-right">{{ it.baseRate }}</td>
+                      <td class="px-2 py-1.5 text-right">{{ it.newRate }}</td>
+                      <td class="px-2 py-1.5 text-right" [class]="diffClass(it.differenceCup)">
+  {{ formatCurrency(it.differenceCup) }}
+</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </div>
+      }
+    </app-modal>
+  }
+
+  <!-- Toast -->
+  @if (toast()) {
+    <div class="fixed bottom-4 right-4 z-50">
+      <div [class]="toast()!.type === 'success' ? 'bg-green-500' : toast()!.type === 'error' ? 'bg-red-500' : 'bg-blue-500'" class="text-white px-4 py-3 rounded-lg shadow-lg text-sm flex items-center gap-2">
+        <span>{{ toast()!.message }}</span>
+      </div>
+    </div>
+  }
+
+</div>

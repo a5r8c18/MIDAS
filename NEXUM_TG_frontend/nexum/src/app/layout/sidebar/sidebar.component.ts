@@ -159,6 +159,7 @@ export class SidebarComponent {
           { icon: 'ArrowDownToLine', label: 'Cobros Anticipados', route: '/finance/advance-collections' },
           { icon: 'ArrowUpFromLine', label: 'Pagos Anticipados', route: '/finance/advance-payments' },
         ] },
+        { icon: 'BarChart3', label: 'Revaluación de Moneda', route: '/finance/currency-revaluations' },
         { icon: 'FileText', label: 'Reportes', route: '/finance/reports' }
       ]
     },

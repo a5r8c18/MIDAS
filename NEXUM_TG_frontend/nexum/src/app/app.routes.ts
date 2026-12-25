@@ -213,6 +213,10 @@ export const routes: Routes = [
         path: 'finance/reports',
         loadComponent: () => import('./modules/finance/reports/reports.component').then(m => m.FinanceReportsComponent)
       },
+          {
+        path: 'finance/currency-revaluations',
+        loadComponent: () => import('./modules/finance/currency-revaluations/currency-revaluations.component').then(m => m.CurrencyRevaluationsComponent)
+      },  
       // Billing Module
       {
         path: 'billing/invoices',
