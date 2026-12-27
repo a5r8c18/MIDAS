@@ -82,6 +82,14 @@ export class MovementsService {
     );
   }
 
+  updateMovement(id: string, data: any): Observable<any> {
+    return this.http.patch(`${this.apiUrl}/${id}`, data);
+  }
+
+  cancelMovement(id: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/${id}/cancel`, {});
+  }  
+
   registerDirectEntry(data: DirectEntryDto & { warehouseId: string }, companyId?: number): Observable<any> {
     const payload = companyId ? { ...data, companyId } : data;
     return this.http.post(`${this.apiUrl}/direct-entry`, payload);

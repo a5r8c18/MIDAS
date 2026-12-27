@@ -39,7 +39,11 @@ export class WarehouseReturnsService {
       .leftJoinAndSelect('r.items', 'items')
       .where('r.company_id = :companyId', { companyId });
 
-    if (filters?.status) qb.andWhere('r.status = :status', { status: filters.status });
+       if (filters?.status) {
+      qb.andWhere('r.status = :status', { status: filters.status });
+    } else {
+      qb.andWhere("r.status <> 'cancelled'");
+    }
     if (filters?.warehouseId) qb.andWhere('r.source_warehouse_id = :warehouseId', { warehouseId: filters.warehouseId });
 
     qb.orderBy('r.return_date', 'DESC');

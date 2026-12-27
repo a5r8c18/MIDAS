@@ -84,6 +84,10 @@ export class WarehouseReturn {
 
   @OneToMany(() => WarehouseReturnItem, (item: any) => item.warehouseReturn)
   items: WarehouseReturnItem[];
+  
+  /** Movimiento de inventario que originó la devolución (cuando aplica). */
+  @Column({ name: 'movement_id', type: 'uuid', nullable: true })
+  movementId: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

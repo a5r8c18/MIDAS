@@ -86,6 +86,8 @@ export class MovementsService {
     private readonly voucherService: VoucherService,
     @InjectRepository(Movement)
     private readonly movementRepo: Repository<Movement>,
+    @InjectRepository(MovementItem)
+    private readonly movementItemRepo: Repository<MovementItem>,
     @InjectRepository(DeliveryReport)
     private readonly drRepo: Repository<DeliveryReport>,
     @InjectRepository(WarehouseReturn)
@@ -189,7 +191,8 @@ export class MovementsService {
   ) {
     const qb = this.movementRepo
       .createQueryBuilder('m')
-      .where('m.company_id = :companyId', { companyId });
+      .where('m.company_id = :companyId', { companyId })
+      .andWhere("m.status <> 'cancelled'");
 
     if (filters?.start_date) {
       qb.andWhere('m.created_at >= :start', { start: filters.start_date });
@@ -562,6 +565,7 @@ export class MovementsService {
     const returnDoc = new WarehouseReturn();
     Object.assign(returnDoc, {
       companyId,
+      movementId: movement.id,
       returnNumber,
       returnDate: new Date().toISOString().split('T')[0],
       returnType: isPurchaseReturn ? 'supplier' : 'customer',
@@ -611,6 +615,7 @@ export class MovementsService {
     movementCode: string,
     amount: number,
     entityName?: string,
+    movement?: Movement,
   ): Promise<void> {
     if (amount <= 0) return;
 
@@ -667,6 +672,14 @@ export class MovementsService {
       );
       payable.notes = `${payable.notes ? payable.notes + ' | ' : ''}Devolución de compra ${movementCode}: -${roundDecimal(amount)}`;
       await repo.save(payable);
+
+      if (movement) {
+        movement.settledObligationId = payable.id;
+        await manager.getRepository(Movement).update(movement.id, {
+          settledObligationId: movement.settledObligationId,
+        });
+      }
+
       this.logger.log(
         `Cuenta por pagar ${payable.apNumber} ajustada por devolución: saldo ${payable.balanceAmount} (${payable.status})`,
       );
@@ -732,6 +745,14 @@ export class MovementsService {
       }
       receivable.collectionNotes = `${receivable.collectionNotes ? receivable.collectionNotes + ' | ' : ''}Devolución de ventas ${movementCode}: -${roundDecimal(amount)}`;
       await repo.save(receivable);
+
+      if (movement) {
+        movement.settledObligationId = receivable.id;
+        await manager.getRepository(Movement).update(movement.id, {
+          settledObligationId: movement.settledObligationId,
+        });
+      }
+
       this.logger.log(
         `Cuenta por cobrar ${receivable.arNumber} ajustada por devolución: saldo ${receivable.balanceAmount} (${receivable.status})`,
       );
@@ -1449,7 +1470,7 @@ export class MovementsService {
             userName,
           },
         );
-        await this.settleReturnAccounts(manager, companyId, data.movementCode, grandTotal, data.entity);
+        await this.settleReturnAccounts(manager, companyId, data.movementCode, grandTotal, data.entity, savedMov);
       }
 
       return savedMov;
@@ -1669,6 +1690,7 @@ export class MovementsService {
         await manager.getRepository(DeliveryReport).save(
           this.drRepo.create({
             companyId,
+            movementId: savedMov.id,
             reportNumber: `VE-${savedMov.id.substring(0, 8)}`,
             reportDate: new Date(),
             entityName: data.entity || 'Entrega Directa',
@@ -1692,7 +1714,7 @@ export class MovementsService {
       }, manager);
 
       if (isReturn) {
-        await this.settleReturnAccounts(manager, companyId, data.movementCode, grandTotal, data.entity);
+        await this.settleReturnAccounts(manager, companyId, data.movementCode, grandTotal, data.entity, savedMov);
       }
 
       return savedMov;
@@ -2083,7 +2105,7 @@ export class MovementsService {
         creditAccountCode: data.creditAccountCode,
       }, manager);
 
-      await this.settleReturnAccounts(manager, companyId, data.movementCode, grandTotal, data.entity);
+      await this.settleReturnAccounts(manager, companyId, data.movementCode, grandTotal, data.entity, savedMov);
 
       return savedMov;
     });
@@ -2484,6 +2506,442 @@ export class MovementsService {
         err.stack,
       );
       throw err;
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // ── CANCELAR / EDITAR MOVIMIENTOS (informes de inventario) ──
+  // ══════════════════════════════════════════════════════════
+
+  /** Dirección del efecto original del movimiento sobre el stock. */
+  private stockDirectionOf(m: Movement): 'entry' | 'exit' {
+    if (m.movementType === 'exit') return 'exit';
+    if (m.movementType === 'entry') return 'entry';
+    if (m.movementType === 'return') {
+      const t = m.movementCode ? getMovementType(m.movementCode) : null;
+      return t?.direction === 'exit' ? 'exit' : 'entry';
+    }
+    return 'exit';
+  }
+
+  /** Almacén afectado: salidas usan source, entradas/devoluciones destination. */
+  private movementWarehouse(m: Movement): string | null {
+    return m.sourceWarehouse || m.destinationWarehouse || null;
+  }
+
+  /**
+   * Revierte la liquidación CxC/CxP que hizo una devolución: suma el monto
+   * de vuelta al saldo de la obligación registrada en settledObligationId.
+   */
+  private async reverseSettledObligation(
+    manager: EntityManager,
+    companyId: number,
+    movement: Movement,
+    amount: number,
+  ): Promise<void> {
+    if (!(amount > 0) || !movement.settledObligationId) return;
+    const code = movement.movementCode || '';
+
+    if (isPurchaseReturnCode(code)) {
+      const ap = await manager.getRepository(AccountPayable).findOne({
+        where: { id: movement.settledObligationId, companyId },
+      });
+      if (!ap) return;
+      const original = Number(ap.originalAmount) || 0;
+      const balance = Math.min(roundDecimal(Number(ap.balanceAmount) + amount), original);
+      ap.balanceAmount = balance;
+      ap.paidAmount = roundDecimal(original - balance);
+      if (ap.status === 'cancelled' || ap.status === 'paid') {
+        ap.status = balance >= original ? 'pending' : 'partial';
+      }
+      ap.notes = `${ap.notes ? ap.notes + ' | ' : ''}Reversión devolución ${code}: +${roundDecimal(amount)}`;
+      await manager.getRepository(AccountPayable).save(ap);
+      this.logger.log(`CxP ${ap.apNumber} restaurada por cancelación de movimiento ${movement.id}`);
+      return;
+    }
+
+    if (isEntitySalesReturnCode(code)) {
+      const ar = await manager.getRepository(AccountReceivable).findOne({
+        where: { id: movement.settledObligationId, companyId },
+      });
+      if (!ar) return;
+      const original = Number(ar.originalAmount) || 0;
+      const balance = Math.min(roundDecimal(Number(ar.balanceAmount) + amount), original);
+      ar.balanceAmount = balance;
+      ar.paidAmount = roundDecimal(original - balance);
+      if (ar.status === 'written_off') {
+        ar.status = balance >= original ? 'pending' : 'partial';
+        ar.writtenOffDate = null;
+        ar.writtenOffReason = null;
+      } else if (ar.status === 'paid' && balance > 0) {
+        ar.status = 'partial';
+      }
+      ar.collectionNotes = `${ar.collectionNotes ? ar.collectionNotes + ' | ' : ''}Reversión devolución ${code}: +${roundDecimal(amount)}`;
+      await manager.getRepository(AccountReceivable).save(ar);
+      this.logger.log(`CxC ${ar.arNumber} restaurada por cancelación de movimiento ${movement.id}`);
+    }
+  }
+
+  /**
+   * Cancela un movimiento de inventario: devuelve el stock, anula el
+   * comprobante, revierte la liquidación CxC/CxP si aplica y marca como
+   * cancelados el movimiento y su documento de informe. En traslados se
+   * revierten los DOS movimientos del par (relatedMovementId).
+   */
+  async cancelMovement(companyId: number, movementId: string, userName?: string) {
+    const movement = await this.movementRepo.findOne({ where: { id: movementId, companyId } });
+    if (!movement) throw new NotFoundException('Movimiento no encontrado');
+    if (movement.status === 'cancelled') {
+      throw new BadRequestException('El movimiento ya está cancelado');
+    }
+
+    const items = await this.movementItemRepo.find({ where: { movementId } });
+    if (!items.length) {
+      throw new BadRequestException('El movimiento no tiene productos asociados');
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      const movRepo = manager.getRepository(Movement);
+
+      if (movement.movementType === 'transfer') {
+        const related = movement.relatedMovementId
+          ? await movRepo.findOne({ where: { id: movement.relatedMovementId, companyId } })
+          : null;
+        if (!movement.sourceWarehouse || !movement.destinationWarehouse) {
+          throw new BadRequestException('El traslado no tiene almacenes asociados');
+        }
+        for (const it of items) {
+          await this.inventoryWarehouseService.transferStock(
+            companyId,
+            {
+              productCode: it.productCode,
+              quantity: Number(it.quantity),
+              sourceWarehouseId: movement.destinationWarehouse,
+              destinationWarehouseId: movement.sourceWarehouse,
+            },
+            manager,
+          );
+        }
+        for (const m of [movement, related].filter((x): x is Movement => !!x)) {
+          if (m.voucherId) {
+            await this.voucherService.updateVoucherStatus(companyId, m.voucherId, 'cancelled', manager);
+          }
+          await movRepo.update(m.id, { status: 'cancelled' });
+        }
+      } else {
+        const dir = this.stockDirectionOf(movement);
+        const reverseDir = dir === 'exit' ? 'entry' : 'exit';
+        const warehouseId = this.movementWarehouse(movement);
+        if (!warehouseId) {
+          throw new BadRequestException('El movimiento no tiene almacén asociado');
+        }
+
+        for (const it of items) {
+          await this.inventoryWarehouseService.updateStock(
+            companyId,
+            it.productCode,
+            warehouseId,
+            Number(it.quantity),
+            reverseDir,
+            undefined,
+            manager,
+          );
+        }
+
+        if (movement.voucherId) {
+          await this.voucherService.updateVoucherStatus(companyId, movement.voucherId, 'cancelled', manager);
+        }
+
+        if (movement.movementType === 'return' && movement.settledObligationId) {
+          await this.reverseSettledObligation(manager, companyId, movement, Number(movement.totalAmount) || 0);
+        }
+
+        await movRepo.update(movement.id, { status: 'cancelled' });
+      }
+
+      // Documento del informe asociado (vale de entrega o devolución DA)
+      await manager
+        .createQueryBuilder()
+        .update(DeliveryReport)
+        .set({ status: 'cancelled' })
+        .where('company_id = :cid', { cid: companyId })
+        .andWhere('(movement_id = :mid OR report_number = :rn)', {
+          mid: movement.id,
+          rn: `VE-${movement.id.substring(0, 8)}`,
+        })
+        .execute();
+
+      const wrQb = manager
+        .createQueryBuilder()
+        .update(WarehouseReturn)
+        .set({ status: 'cancelled' })
+        .where('company_id = :cid', { cid: companyId })
+        .andWhere('movement_id = :mid', { mid: movement.id });
+      if (movement.reportNumber) {
+        wrQb.orWhere('return_number = :rn', { rn: movement.reportNumber });
+      }
+      await wrQb.execute();
+    });
+
+    this.logger.log(`Movimiento ${movementId} cancelado por ${userName || 'Sistema'}`);
+    return { id: movementId, status: 'cancelled' };
+  }
+
+  /**
+   * Edita un movimiento: ajusta el stock por diferencias, reemplaza los
+   * items, anula el voucher anterior y genera uno nuevo con el total
+   * actualizado. En devoluciones re-líquida la CxC/CxP con el nuevo monto.
+   * En traslados actualiza los dos movimientos del par.
+   */
+  async updateMovement(
+    companyId: number,
+    movementId: string,
+    data: {
+      reason?: string;
+      entity?: string;
+      label?: string;
+      items?: {
+        productCode: string;
+        quantity: number;
+        unitPrice?: number;
+        productName?: string;
+        productUnit?: string;
+      }[];
+    },
+    userName?: string,
+  ) {
+    const movement = await this.movementRepo.findOne({ where: { id: movementId, companyId } });
+    if (!movement) throw new NotFoundException('Movimiento no encontrado');
+    if (movement.status === 'cancelled') {
+      throw new BadRequestException('El movimiento está cancelado');
+    }
+    if (!data.items?.length) {
+      throw new BadRequestException('Debe incluir al menos un producto');
+    }
+    for (const item of data.items) {
+      if (!(Number(item.quantity) > 0)) {
+        throw new BadRequestException(`Cantidad inválida para producto ${item.productCode}`);
+      }
+    }
+
+    const oldItems = await this.movementItemRepo.find({ where: { movementId } });
+    const oldByCode = new Map(oldItems.map((i) => [i.productCode, i]));
+
+    const isTransfer = movement.movementType === 'transfer';
+    const dir = this.stockDirectionOf(movement);
+    const warehouseId = this.movementWarehouse(movement);
+    if (isTransfer && (!movement.sourceWarehouse || !movement.destinationWarehouse)) {
+      throw new BadRequestException('El traslado no tiene almacenes asociados');
+    }
+    if (!isTransfer && !warehouseId) {
+      throw new BadRequestException('El movimiento no tiene almacén asociado');
+    }
+
+    // Precios: se conserva el del movimiento; productos nuevos usan el costo
+    // vigente del inventario. `unitPrice` explícito tiene prioridad.
+    const newCodes = [...new Set(data.items.map((i) => i.productCode))];
+    const inventoryMap = await this.inventoryWarehouseService.findByCodes(companyId, newCodes);
+    const priceFor = (code: string): number => {
+      const invs = inventoryMap.get(code) || [];
+      const inv = (warehouseId && invs.find((x: any) => x.warehouseId === warehouseId)) || invs[0];
+      return Number(inv?.unitPrice) || 0;
+    };
+
+    const oldTotal = Number(movement.totalAmount) || 0;
+    const prepared = data.items.map((item) => {
+      const old = oldByCode.get(item.productCode);
+      const qty = Number(item.quantity);
+      const unitPrice = roundDecimal(
+        item.unitPrice != null && Number(item.unitPrice) > 0
+          ? Number(item.unitPrice)
+          : Number(old?.unitPrice) || priceFor(item.productCode),
+      );
+      return {
+        productCode: item.productCode,
+        productName: item.productName || old?.productName || item.productCode,
+        productUnit: item.productUnit || old?.productUnit || 'und',
+        quantity: qty,
+        unitPrice,
+        totalAmount: roundDecimal(qty * unitPrice),
+        productDescription: old?.productDescription || null,
+        expenseElement: old?.expenseElement || null,
+        costCenterId: old?.costCenterId || null,
+        subelementId: old?.subelementId || null,
+      };
+    });
+    const newTotal = roundDecimal(prepared.reduce((s, p) => s + p.totalAmount, 0));
+    const totalQty = prepared.reduce((s, p) => s + p.quantity, 0);
+
+    const related = isTransfer && movement.relatedMovementId
+      ? await this.movementRepo.findOne({ where: { id: movement.relatedMovementId, companyId } })
+      : null;
+
+    const hadSettlement =
+      movement.movementType === 'return' && !!movement.settledObligationId;
+
+    await this.dataSource.transaction(async (manager) => {
+      const movRepo = manager.getRepository(Movement);
+      const miRepo = manager.getRepository(MovementItem);
+
+      // Ajuste de stock por diferencias por producto
+      const newByCode = new Map(prepared.map((p) => [p.productCode, p]));
+      const allCodes = new Set([...oldByCode.keys(), ...newByCode.keys()]);
+      for (const code of allCodes) {
+        const delta = roundDecimal(
+          (Number(newByCode.get(code)?.quantity) || 0) - (Number(oldByCode.get(code)?.quantity) || 0),
+        );
+        if (delta === 0) continue;
+        if (isTransfer) {
+          const src = delta > 0 ? movement.sourceWarehouse! : movement.destinationWarehouse!;
+          const dst = delta > 0 ? movement.destinationWarehouse! : movement.sourceWarehouse!;
+          await this.inventoryWarehouseService.transferStock(
+            companyId,
+            { productCode: code, quantity: Math.abs(delta), sourceWarehouseId: src, destinationWarehouseId: dst },
+            manager,
+          );
+        } else {
+          await this.inventoryWarehouseService.updateStock(
+            companyId,
+            code,
+            warehouseId!,
+            Math.abs(delta),
+            delta > 0 ? dir : dir === 'exit' ? 'entry' : 'exit',
+            undefined,
+            manager,
+          );
+        }
+      }
+
+      // Devolución con CxC/CxP liquidada: revertir lo viejo antes de tocar totales
+      if (hadSettlement) {
+        await this.reverseSettledObligation(manager, companyId, movement, oldTotal);
+        movement.settledObligationId = null;
+      }
+
+      // Movimiento principal
+      movement.reason = data.reason ?? movement.reason;
+      movement.entityName = data.entity ?? movement.entityName;
+      movement.label = data.label ?? movement.label;
+      movement.quantity = totalQty;
+      movement.totalAmount = newTotal;
+      movement.itemCount = prepared.length;
+      movement.unitPrice = prepared.length === 1 ? prepared[0].unitPrice : 0;
+      movement.productCode = prepared.length === 1 ? prepared[0].productCode : null;
+      await movRepo.save(movement);
+
+          await miRepo.delete({ movementId: movement.id });
+      const movementItems = prepared.map((p) => {
+        const e = new MovementItem();
+        Object.assign(e, { ...p, movementId: movement.id });
+        return e;
+      });
+      await miRepo.save(movementItems);
+
+      // Par de traslado (misma mercadería, mismos items)
+      if (related) {
+        related.reason = movement.reason;
+        related.quantity = totalQty;
+        related.totalAmount = newTotal;
+        related.itemCount = prepared.length;
+        related.unitPrice = prepared.length === 1 ? prepared[0].unitPrice : 0;
+        related.productCode = prepared.length === 1 ? prepared[0].productCode : null;
+        await movRepo.save(related);
+              await miRepo.delete({ movementId: related.id });
+        const relatedItems = prepared.map((p) => {
+          const e = new MovementItem();
+          Object.assign(e, { ...p, movementId: related.id });
+          return e;
+        });
+        await miRepo.save(relatedItems);
+      }
+
+      // Comprobante: anular el anterior y generar uno nuevo con el total real
+      if (!isTransfer) {
+        if (movement.voucherId) {
+          await this.voucherService.updateVoucherStatus(companyId, movement.voucherId, 'cancelled', manager);
+          movement.voucherId = null;
+        }
+        const movType = movement.movementCode ? getMovementType(movement.movementCode) : null;
+        if (movType && newTotal > 0) {
+          await this.generateAccountingVoucher(companyId, movement, movType, newTotal, userName, undefined, manager);
+        }
+      }
+
+      // Re-liquidar la devolución con el nuevo total
+      if (hadSettlement && movement.movementCode) {
+        await this.settleReturnAccounts(
+          manager, companyId, movement.movementCode, newTotal,
+          movement.entityName || undefined, movement,
+        );
+      }
+
+      // Sincronizar el documento del informe (vale VE o devolución DA)
+      await this.syncReportDocuments(manager, companyId, movement, prepared, newTotal);
+    });
+
+    return this.enrichMovement(companyId, movement);
+  }
+
+  /** Refresca el vale de entrega (SC-2-08) o el DA de devolución tras editar. */
+  private async syncReportDocuments(
+    manager: EntityManager,
+    companyId: number,
+    movement: Movement,
+    items: { productCode: string; productName: string; productUnit: string; quantity: number; unitPrice: number; totalAmount: number }[],
+    totalAmount: number,
+  ): Promise<void> {
+    const dr = await manager.getRepository(DeliveryReport).findOne({
+      where: [
+        { companyId, movementId: movement.id },
+        { companyId, reportNumber: `VE-${movement.id.substring(0, 8)}` },
+      ],
+    });
+    if (dr) {
+      dr.products = JSON.stringify(
+        items.map((p) => ({
+          code: p.productCode,
+          description: p.productName,
+          quantity: p.quantity,
+          unit: p.productUnit || 'und',
+          unitPrice: p.unitPrice,
+          amount: p.totalAmount,
+        })),
+      );
+      dr.totalAmount = totalAmount;
+      await manager.getRepository(DeliveryReport).save(dr);
+    }
+
+    if (movement.reportType === 'return' || movement.reportNumber) {
+      const wr = await manager.getRepository(WarehouseReturn).findOne({
+        where: [
+          { companyId, movementId: movement.id },
+          ...(movement.reportNumber ? [{ companyId, returnNumber: movement.reportNumber }] : []),
+        ],
+      });
+      if (wr) {
+        const wrItemRepo = manager.getRepository(WarehouseReturnItem);
+        await wrItemRepo.delete({ warehouseReturnId: wr.id });
+        await wrItemRepo.save(
+          items.map((p, idx) => {
+            const e = new WarehouseReturnItem();
+            Object.assign(e, {
+              warehouseReturnId: wr.id,
+              lineNumber: idx + 1,
+              productCode: p.productCode,
+              productName: p.productName,
+              productUnit: p.productUnit || 'und',
+              quantityReturned: p.quantity,
+              unitPrice: p.unitPrice,
+              totalPrice: p.totalAmount,
+              conditionStatus: 'good',
+            });
+            return e;
+          }),
+        );
+        wr.totalItems = items.length;
+        wr.totalAmount = totalAmount;
+        await manager.getRepository(WarehouseReturn).save(wr);
+      }
     }
   }
 }

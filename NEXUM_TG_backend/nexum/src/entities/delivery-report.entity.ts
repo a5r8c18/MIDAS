@@ -87,6 +87,10 @@ export class DeliveryReport {
   @Column({ name: 'movement_code', type: 'varchar', length: 10, nullable: true })
   movementCode: string | null; 
 
+  /** Movimiento de inventario que originó el vale de entrega. */
+  @Column({ name: 'movement_id', type: 'uuid', nullable: true })
+  movementId: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 }

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import { Controller, Get, Post, Put, Body, Query, Req, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Body, Query, Req, Param, UseGuards, Patch } from '@nestjs/common';
 import { Request } from 'express';
 import { MovementsService } from './movements.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -147,5 +147,18 @@ export class MovementsController {
         type,
       },
     );
+  }
+    @Patch(':id')
+  updateMovement(@Req() req: Request, @Param('id') id: string, @Body() body: any) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name;
+    return this.movementsService.updateMovement(companyId, id, body, userName);
+  }
+
+  @Post(':id/cancel')
+  cancelMovement(@Req() req: Request, @Param('id') id: string) {
+    const companyId = getCompanyId(req);
+    const userName = (req as any).user?.name;
+    return this.movementsService.cancelMovement(companyId, id, userName);
   }
 }

@@ -11,6 +11,7 @@ import { NotificationService } from '../../../../core/services/notification.serv
 import { ReportFilters, ReceptionReport, DeliveryReport, TransferReport, ReturnReport } from '../../../../models/report.models';
 import { PaginationComponent, PaginationConfig } from '../../../../shared/components/pagination/pagination.component';
 import { ModalComponent } from '../../../../shared/components/modal/modal.component';
+import { MovementsService } from '../../../../core/services/movements.service';
 
 type Report = ReceptionReport | DeliveryReport | TransferReport | ReturnReport;
 
@@ -26,6 +27,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
   private purchasesService = inject(PurchasesService);
   private notificationService = inject(NotificationService);
   private route = inject(ActivatedRoute);
+  private movementsService = inject(MovementsService);  
 
   /** Documento a abrir automáticamente al llegar desde el historial de un producto. */
   private pendingReportRef: { number?: string; movementId?: string } | null = null;
@@ -255,15 +257,42 @@ export class ReportsComponent implements OnInit, OnDestroy {
     this.selectedReport.set(null);
   }
 
+    cancelDescription(): string {
+    const r = this.cancelTarget();
+    if (!r) return '';
+    const doc = r.document || r.reportNumber || '';
+    if (this.isReceptionDoc(r)) {
+      return `Se cancelará la recepción ${doc} del proveedor ${r.supplier || r.entity}.`;
+    }
+    if (this.isTransfer(r)) {
+      return `Se cancelará el traslado ${doc}: la mercancía volverá del almacén destino al origen.`;
+    }
+    return `Se cancelará el informe ${doc}: se revertirá el movimiento del inventario.`;
+  }
+
   // ── Edición / cancelación de informes de recepción ──
   editingReport = signal<any | null>(null);
-  editForm: any = { document: '', supplier: '', entity: '', transportista: '', receivedBy: '', products: [] };
+  editForm: any = { document: '', supplier: '', entity: '', transportista: '', receivedBy: '', reason: '', products: [] };
   cancelTarget = signal<any | null>(null);
   savingReport = signal(false);
   cancellingReport = signal(false);
 
+  /** true si el informe es una recepción de compra (flujo purchases). */
+  isReceptionDoc(r: any): boolean {
+    return this.isReception(r) && !!r.purchaseId;
+  }
+
+  /** Id del movimiento de inventario asociado (salidas, traslados, devoluciones). */
+  movementIdOf(r: any): string | null {
+    if (!r) return null;
+    if (this.isTransfer(r)) return r.id || null;
+    return r.movementId || null;
+  }
+
   canEditReport(r: any): boolean {
-    return this.isReception(r) && !!r.purchaseId && (r as any).status !== 'cancelled' && !(r as any).isReconciled;
+    if (!r || (r as any).status === 'cancelled') return false;
+    if (this.isReception(r)) return !!r.purchaseId && !(r as any).isReconciled;
+    return !!this.movementIdOf(r);
   }
 
   canCancelReport(r: any): boolean {
@@ -278,15 +307,37 @@ export class ReportsComponent implements OnInit, OnDestroy {
   }
 
   openEditReport(report: any): void {
+    const movId = this.movementIdOf(report);
+    if (movId && !this.isReceptionDoc(report)) {
+      this.editForm = {
+        document: report.document || report.reportNumber || '',
+        supplier: '',
+        entity: report.entity || '',
+        transportista: '',
+        receivedBy: '',
+        reason: report.reason || '',
+        products: (report.details?.products || []).map((p: any) => ({
+          productCode: p.code || p.productCode || '',
+          description: p.description || '',
+          quantity: Number(p.quantity) || 0,
+          unitPrice: Number(p.unitPrice ?? p.price) || 0,
+        })),
+      };
+      this.editingReport.set(report);
+      return;
+    }
+
+    // Recepción de compra
     this.editForm = {
       document: report.document || '',
-      supplier: report.supplier || '',
+      supplier: report.supplier || report.entity || '',
       entity: report.entity || '',
-      transportista: report.transportista || '',
+      transportista: report.transportista || report.details?.transportista || '',
       receivedBy: report.responsables?.recepcionadoPor || report.receivedBy || '',
+      reason: '',
       products: (report.details?.products || []).map((p: any) => ({
         productCode: p.productCode || p.code || '',
-        description: p.description || '',
+        description: p.description || p.name || '',
         quantity: Number(p.quantity) || 0,
         unitPrice: Number(p.unitPrice ?? p.price) || 0,
       })),
@@ -316,7 +367,43 @@ export class ReportsComponent implements OnInit, OnDestroy {
     const r = this.editingReport();
     if (!r) return;
     this.savingReport.set(true);
-    this.purchasesService.updateReception(r.purchaseId, { ...this.editForm, totalAmount: this.editTotal() }).subscribe({
+
+    const movId = this.movementIdOf(r);
+    if (movId && !this.isReceptionDoc(r)) {
+      this.movementsService.updateMovement(movId, {
+        reason: this.editForm.reason || undefined,
+        entity: this.editForm.entity || undefined,
+        items: (this.editForm.products || []).map((p: any) => ({
+          productCode: p.productCode,
+          quantity: Number(p.quantity) || 0,
+          unitPrice: Number(p.unitPrice) || undefined,
+        })),
+      }).subscribe({
+        next: () => {
+          this.savingReport.set(false);
+          this.editingReport.set(null);
+          this.closeDetails();
+          this.showToast('Informe actualizado', 'success');
+          this.loadReports();
+        },
+        error: (e) => {
+          this.savingReport.set(false);
+          this.showToast(e?.error?.message || 'Error al actualizar el informe', 'error');
+        },
+      });
+      return;
+    }
+
+    // Recepción de compra
+    this.purchasesService.updateReception(r.purchaseId, {
+      document: this.editForm.document,
+      supplier: this.editForm.supplier,
+      entity: this.editForm.entity,
+      transportista: this.editForm.transportista,
+      receivedBy: this.editForm.receivedBy,
+      products: this.editForm.products,
+      totalAmount: this.editTotal(),
+    }).subscribe({
       next: () => {
         this.savingReport.set(false);
         this.editingReport.set(null);
@@ -339,21 +426,31 @@ export class ReportsComponent implements OnInit, OnDestroy {
     this.cancelTarget.set(null);
   }
 
-  confirmCancelReport(): void {
+    confirmCancelReport(): void {
     const r = this.cancelTarget();
     if (!r) return;
     this.cancellingReport.set(true);
-    this.purchasesService.cancelReception(r.purchaseId).subscribe({
+    const movId = this.movementIdOf(r);
+    const isMovement = !!movId && !this.isReceptionDoc(r);
+    const req$ = isMovement
+      ? this.movementsService.cancelMovement(movId!)
+      : this.purchasesService.cancelReception(r.purchaseId);
+    req$.subscribe({
       next: () => {
         this.cancellingReport.set(false);
         this.cancelTarget.set(null);
         this.closeDetails();
-        this.showToast('Recepción cancelada: se generó la devolución de compra', 'success');
+        this.showToast(
+          isMovement
+            ? 'Movimiento cancelado: se revirtió el stock y el comprobante'
+            : 'Recepción cancelada: se generó la devolución de compra',
+          'success',
+        );
         this.loadReports();
       },
       error: (e) => {
         this.cancellingReport.set(false);
-        this.showToast(e?.error?.message || 'Error al cancelar la recepción', 'error');
+        this.showToast(e?.error?.message || 'Error al cancelar el informe', 'error');
       },
     });
   }

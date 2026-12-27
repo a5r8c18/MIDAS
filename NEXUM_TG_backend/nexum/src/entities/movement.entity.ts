@@ -176,6 +176,15 @@ export class Movement {
   @Column({ name: 'report_type', type: 'varchar', length: 20, nullable: true })
   reportType: 'reception' | 'delivery' | 'transfer' | 'return' | null;
 
+  /** active | cancelled — un movimiento cancelado revierte stock, voucher y saldos. */
+  @Column({ type: 'varchar', length: 20, default: 'active' })
+  status: 'active' | 'cancelled';
+
+  /** CxC/CxP que fue ajustada por una devolución (para revertirla al cancelar). */
+  @Column({ name: 'settled_obligation_id', type: 'uuid', nullable: true })
+  settledObligationId: string | null;
+
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 }

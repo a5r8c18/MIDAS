@@ -544,29 +544,40 @@
 
 <!-- Modal de edición del informe de recepción -->
 @if (editingReport()) {
-  <app-modal [isOpen]="true" title="Editar informe de recepción"
+<app-modal [isOpen]="true" [title]="isReceptionDoc(editingReport()) ? 'Editar informe de recepción' : 'Editar informe'"
              [showConfirm]="false" (closeEvent)="closeEditReport()">
     <div class="space-y-4">
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Documento</label>
-        <input [(ngModel)]="editForm.document" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-      </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Proveedor</label>
-        <input [(ngModel)]="editForm.supplier" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-      </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Entidad</label>
-        <input [(ngModel)]="editForm.entity" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-      </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Transportista</label>
-        <input [(ngModel)]="editForm.transportista" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-      </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Recepcionado por</label>
-        <input [(ngModel)]="editForm.receivedBy" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-      </div>
+          @if (isReceptionDoc(editingReport())) {
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Documento</label>
+          <input [(ngModel)]="editForm.document" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Proveedor</label>
+          <input [(ngModel)]="editForm.supplier" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Entidad</label>
+          <input [(ngModel)]="editForm.entity" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Transportista</label>
+          <input [(ngModel)]="editForm.transportista" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Recepcionado por</label>
+          <input [(ngModel)]="editForm.receivedBy" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+      } @else {
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Motivo</label>
+          <input [(ngModel)]="editForm.reason" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Entidad</label>
+          <input [(ngModel)]="editForm.entity" class="w-full border border-slate-300 dark:border-slate-600 rounded-lg px-3 py-2 bg-white dark:bg-slate-700 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+      } 
       <div>
         <div class="flex items-center justify-between mb-1">
           <label class="text-sm font-medium text-slate-700 dark:text-slate-300">Productos</label>
@@ -624,18 +635,22 @@
 
 <!-- Confirmación de cancelación del informe -->
 @if (cancelTarget(); as r) {
-  <app-modal [isOpen]="true" title="Cancelar informe de recepción"
-             [showConfirm]="false" (closeEvent)="closeCancelReport()">
-    <div class="space-y-3 text-sm text-slate-700 dark:text-slate-300">
-      <p>Se cancelará la recepción <strong>{{ r.document || r.reportNumber }}</strong> del proveedor <strong>{{ r.supplier || r.entity }}</strong>.</p>
-      <p>Se generará una salida por devolución de compra con el concepto <strong>{{ returnConceptFor(r) }}</strong> (según su categoría), lo que descargará el stock, creará el informe de devolución, asentará el comprobante y ajustará la cuenta por pagar.</p>
-    </div>
-    <div modal-actions class="flex gap-2 justify-end">
-      <button (click)="closeCancelReport()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Volver</button>
-      <button (click)="confirmCancelReport()" [disabled]="cancellingReport()"
-              class="px-4 py-2 text-sm rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 disabled:opacity-50 transition-colors">
-        {{ cancellingReport() ? 'Cancelando...' : 'Confirmar cancelación' }}
-      </button>
-    </div>
-  </app-modal>
+<app-modal [isOpen]="true" title="Cancelar informe"
+           [showConfirm]="false" (closeEvent)="closeCancelReport()">
+  <div class="space-y-3 text-sm text-slate-700 dark:text-slate-300">
+    <p>{{ cancelDescription() }}</p>
+    @if (isReceptionDoc(cancelTarget())) {
+      <p>Se generará una salida por devolución de compra con el concepto <strong>{{ returnConceptFor(cancelTarget()) }}</strong> (según su categoría), lo que descargará el stock, creará el informe de devolución, asentará el comprobante y ajustará la cuenta por pagar.</p>
+    } @else {
+      <p>Se revertirá el movimiento: se ajustará el stock, se anulará el comprobante contable y se revertirán los saldos de CxC/CxP afectados.</p>
+    }
+  </div>
+  <div modal-actions class="flex gap-2 justify-end">
+    <button (click)="closeCancelReport()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Volver</button>
+    <button (click)="confirmCancelReport()" [disabled]="cancellingReport()"
+            class="px-4 py-2 text-sm rounded-lg bg-red-600 text-white font-medium hover:bg-red-700 disabled:opacity-50 transition-colors">
+      {{ cancellingReport() ? 'Cancelando...' : 'Confirmar cancelación' }}
+    </button>
+  </div>
+</app-modal>
 }

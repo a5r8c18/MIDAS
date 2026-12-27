@@ -178,6 +178,7 @@ export class ReportsService {
       .andWhere('m.movement_type = :type', { type: 'entry' })
       .andWhere('m.purchase_id IS NULL')
       .andWhere('m.movement_code IS NOT NULL')
+      .andWhere("m.status <> 'cancelled'")
       .andWhere('m.movement_code NOT IN (:...skipCodes)', {
         skipCodes: ['103', '203'], // recibos de traslado: tienen su pestaña propia
       })
@@ -288,10 +289,10 @@ export class ReportsService {
       document?: string;
     },
   ) {
-    const reports = await this.drRepo.find({
+    const reports = (await this.drRepo.find({
       where: { companyId },
       order: { createdAt: 'DESC' },
-    });
+    })).filter((r) => r.status !== 'cancelled');
 
     let result = reports.map((r) => {
       const products = JSON.parse(r.products || '[]');
@@ -301,6 +302,7 @@ export class ReportsService {
         r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt);
       return {
         id: r.id,
+        movementId: r.movementId || null,
         code: r.reportNumber,
         entity: r.entityName,
         warehouse: r.warehouseName || r.warehouseId,
@@ -372,6 +374,7 @@ export class ReportsService {
       .createQueryBuilder('m')
       .where('m.company_id = :companyId', { companyId })
       .andWhere('m.movement_type = :type', { type: 'transfer' })
+      .andWhere("m.status <> 'cancelled'")
       .andWhere('m.source_warehouse IS NOT NULL')
       .andWhere('m.destination_warehouse IS NOT NULL')
       .orderBy('m.created_at', 'DESC');
